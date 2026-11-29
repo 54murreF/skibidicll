@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v12.36-da (SKY PTP multi-Hit for fast kills)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v12.37-db (SKY aim head + TP spas + restore pos)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -2117,11 +2117,23 @@ function stopSky()
 	skyDestroyClone()
 	local char = LocalPlayer.Character
 	local root = char and char:FindFirstChild("HumanoidRootPart")
-	if root and SkySavedCF then
+	local saved = SkySavedCF
+	if root and saved then
 		pcall(function()
 			root.Anchored = false
-			root.CFrame = SkySavedCF
+			root.CFrame = saved
 			root.AssemblyLinearVelocity = Vector3.zero
+			root.AssemblyAngularVelocity = Vector3.zero
+		end)
+		-- re-apply once more next frame (spas/void can overwrite)
+		task.defer(function()
+			local r = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+			if r and saved then
+				pcall(function()
+					r.CFrame = saved
+					r.AssemblyLinearVelocity = Vector3.zero
+				end)
+			end
 		end)
 	end
 	pcall(function()
@@ -2131,27 +2143,16 @@ function stopSky()
 			LocalPlayer.CameraMode = Enum.CameraMode.Classic
 		end
 		local cam = workspace.CurrentCamera
-		if cam and SkySavedCamSubject then
-			cam.CameraSubject = SkySavedCamSubject
-			cam.CameraType = Enum.CameraType.Custom
-		end
-	end)
-	if SkyWeEnabledSuk then
-		ST.isMultiSuk = false
-		SkyWeEnabledSuk = false
-		pcall(clearSukReloadState)
-	end
-	SkySavedCF = nil
-	SkySavedCamMode = nil
-	SkySavedCamSubject = nil
-	SkyTargetPlr = nil
-	_G.CLL_SkyActive = false
-	_G.CLL_SkyLastFire = nil
-end
-
-local function skyEnsureSpas()
+		if cam local function skyEnsureSpas()
 	local tool = GetSpas and GetSpas()
 	if tool and tool.Parent == LocalPlayer.Character then return tool end
+	if tool then
+		local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+		if hum then pcall(function() hum:EquipTool(tool) end) end
+		tool = GetSpas and GetSpas()
+		if tool and tool.Parent == LocalPlayer.Character then return tool end
+	end
+	-- not owned → TP to Spas table + pick up + equip (EnsureSpasEquipped)
 	pcall(function()
 		if EnsureSpasEquipped then EnsureSpasEquipped() end
 	end)
@@ -2163,7 +2164,7 @@ local function skyEnsureSpas()
 	return GetSpas and GetSpas()
 end
 
--- PTP: real muzzle → real/local head, NO SUK multi-TP volley
+-- PTP: aim HEAD, Fire from muzzle toward head, multi-Hit on head
 local function skyFireDirect(tool, head)
 	if not tool or not head or not head.Parent then return end
 	if not FireRemote or not FireRemote.Parent then
@@ -2196,9 +2197,18 @@ local function skyFireDirect(tool, head)
 		muzzle = hrp and (hrp.Position + hrp.CFrame.LookVector * 1.4 + Vector3.new(0, 1.2, 0))
 	end
 	if typeof(muzzle) ~= "Vector3" then return end
+
+	-- always aim at HEAD center (predict if moving)
 	local hitPos = head.Position
+	pcall(function()
+		local v = head.AssemblyLinearVelocity
+		if typeof(v) == "Vector3" and v.Magnitude > 0.5 then
+			hitPos = hitPos + v * 0.05
+		end
+	end)
 	local dir = hitPos - muzzle
 	if dir.Magnitude < 0.05 then dir = Vector3.new(0, 0, -1) else dir = dir.Unit end
+
 	local bulletModel = BulletModel
 	if not bulletModel then
 		pcall(function()
@@ -2210,14 +2220,13 @@ local function skyFireDirect(tool, head)
 	end
 	if not bulletModel then return end
 	local vel = dir * 2000
-	-- 1 shell from real muzzle (no bullet-TP origin)
+
 	pcall(FireRemote.FireServer, FireRemote, tool, "Fire", {
 		velocity = 2000,
 		bullet = bulletModel,
 		origin = muzzle,
 		direction = dir,
 	})
-	-- multi-Hit same frame = fast kills (still direct gun path)
 	local offsets = {
 		Vector3.zero,
 		dir * 0.22,
@@ -2280,35 +2289,40 @@ function startSky()
 		ST.SkyEnabled = false
 		return
 	end
-	local tChar = target.Character
-	if not tChar then
+	if not target.Character then
 		ST.SkyEnabled = false
 		return
 	end
 
+	-- SAVE position BEFORE spas TP / void TP (restore on disable)
+	SkySavedCF = root.CFrame
 	ST.SkyEnabled = true
 	SkyTargetPlr = target
-	SkySavedCF = root.CFrame
 	pcall(function()
 		SkySavedCamMode = LocalPlayer.CameraMode
 		local cam = workspace.CurrentCamera
 		SkySavedCamSubject = cam and cam.CameraSubject
 	end)
 
-	-- do NOT enable SUK — SKY is PTP (direct gun)
 	if SkyWeEnabledSuk then
 		ST.isMultiSuk = false
 		SkyWeEnabledSuk = false
 	end
 
-	local height = math.clamp(tonumber(ST.SkyHeight) or 300000, 5000, 500000)
-	pcall(function()
-		root.Anchored = false
-		root.CFrame = CFrame.new(root.Position.X, height, root.Position.Z)
-		root.AssemblyLinearVelocity = Vector3.zero
-	end)
-
+	-- 1) get Spas (TP to table if needed), 2) go void, 3) shoot head
 	task.spawn(function()
+		pcall(skyEnsureSpas)
+		if not ST.SkyEnabled then return end
+		local live = LocalPlayer.Character
+		local r = live and live:FindFirstChild("HumanoidRootPart")
+		local h = math.clamp(tonumber(ST.SkyHeight) or 300000, 5000, 500000)
+		if r then
+			pcall(function()
+				r.Anchored = false
+				r.CFrame = CFrame.new(r.Position.X, h, r.Position.Z)
+				r.AssemblyLinearVelocity = Vector3.zero
+			end)
+		end
 		pcall(skyEnsureSpas)
 	end)
 
@@ -2322,7 +2336,7 @@ function startSky()
 	end)
 
 	if CLL_Notify then
-		CLL_Notify("SKY / PTP", "→ " .. (target.DisplayName or target.Name))
+		CLL_Notify("SKY / PTP", "→ head " .. (target.DisplayName or target.Name))
 	end
 	_G.CLL_SkyActive = true
 	_G.CLL_SkyLastFire = 0
@@ -2335,7 +2349,7 @@ function startSky()
 		if not myRoot or not myHum or myHum.Health <= 0 then return end
 
 		local h = math.clamp(tonumber(ST.SkyHeight) or 300000, 5000, 500000)
-		if math.abs(myRoot.Position.Y - h) > 50 then
+		if math.abs(myRoot.Position.Y - h) > 80 then
 			myRoot.CFrame = CFrame.new(myRoot.Position.X, h, myRoot.Position.Z) * (myRoot.CFrame - myRoot.CFrame.Position)
 			myRoot.AssemblyLinearVelocity = Vector3.zero
 		end
@@ -2360,15 +2374,40 @@ function startSky()
 		local puppetPos = myRoot.Position + flat * dist + Vector3.new(0, 1.2, 0)
 		local face = CFrame.lookAt(puppetPos, myRoot.Position)
 
-		-- LOCAL pin of the REAL character (not a clone) — PTP
+		-- local pin target in front (PTP visual)
 		pcall(function()
 			if tRoot then
 				tRoot.CFrame = face
 				tRoot.AssemblyLinearVelocity = Vector3.zero
 				tRoot.AssemblyAngularVelocity = Vector3.zero
 			end
-			if tHead then
-				tHead.CFrame = face + Vector3.new(0, 1.2, 0)
+		end)
+
+		-- AIM: face + camera look at HEAD
+		pcall(function()
+			local headPos = tHead.Position
+			myRoot.CFrame = CFrame.new(myRoot.Position, Vector3.new(headPos.X, myRoot.Position.Y, headPos.Z))
+			local cam = workspace.CurrentCamera
+			if cam then
+				cam.CFrame = CFrame.lookAt(cam.CFrame.Position, headPos)
+			end
+		end)
+
+		local tool = skyEnsureSpas()
+		if tool and tool.Parent ~= myChar then
+			pcall(function() myHum:EquipTool(tool) end)
+			tool = GetSpas and GetSpas()
+		end
+		local delay = math.clamp(tonumber(ST.SkyFireDelay) or 0.08, 0.03, 0.5)
+		local last = tonumber(_G.CLL_SkyLastFire) or 0
+		if tool and tool.Parent == myChar and (os.clock() - last) >= delay then
+			_G.CLL_SkyLastFire = os.clock()
+			pcall(skyFireDirect, tool, tHead)
+		end
+	end)
+end
+
+		tHead.CFrame = face + Vector3.new(0, 1.2, 0)
 			end
 		end)
 
@@ -5368,7 +5407,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v12.36-da", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v12.37-db", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(150, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -6185,7 +6224,7 @@ function buildTarget()
 	slider(scroll, y, L("t_suk_rps"), 1, 30, ST.SUK_FIRERATE_RPS, 1, function(v) ST.SUK_FIRERATE_RPS = v end, function() return ST.SUK_FIRERATE_RPS end, L("d_suk_rps")); y += 58
 	slider(scroll, y, L("t_suk_delay"), 0.01, 0.5, ST.SUK_FireDelay, 0.01, function(v) ST.SUK_FireDelay = v end, function() return ST.SUK_FireDelay end, L("d_suk_delay")); y += 58
 	slider(scroll, y, L("t_suk_targets"), 1, 16, ST.SUK_MaxPerTick, 1, function(v) ST.SUK_MaxPerTick = v end, function() return ST.SUK_MaxPerTick end, L("d_suk_targets")); y += 58
-	toggle(scroll, y, "SKY (PTP)", function(v) toggleSky(v) end, false, function() return ST.SkyEnabled == true end, "PTP/ptplk: you + target local in void, Spas auto, direct gun shots to head (NOT SUK). Select target first."); y += 54
+	toggle(scroll, y, "SKY (PTP)", function(v) toggleSky(v) end, false, function() return ST.SkyEnabled == true end, "Save pos → TP/equip Spas → void → aim HEAD + multi-Hit. Off = return to saved pos. Target from list."); y += 54
 	slider(scroll, y, "SKY Height", 10000, 500000, ST.SkyHeight or 300000, 5000, function(v) ST.SkyHeight = v end, function() return ST.SkyHeight or 300000 end, "Studs above map (default 300000)."); y += 58
 	slider(scroll, y, "SKY Front Dist", 6, 40, ST.SkyFrontDist or 14, 1, function(v) ST.SkyFrontDist = v end, function() return ST.SkyFrontDist or 14 end, "How far the local puppet stands in front of you."); y += 58
 
@@ -6511,7 +6550,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v12.36-da"
+	vBuild.Text = "v12.37-db"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
