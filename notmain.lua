@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v12.33-cx (SUK muzzle+nearHead AP reg)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v12.36-da (SKY PTP multi-Hit for fast kills)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -203,7 +203,9 @@ local ST = {
 	SkyEnabled = false,
 	SkyHeight = 300000,
 	SkyFrontDist = 14,
-	SkyAutoSuk = true,
+	SkyAutoSuk = false, -- SKY is PTP, not SUK
+	SkyFireDelay = 0.08,
+
 	NoSpreadEnabled = false,
 	HitSoundEnabled = false,
 	HitSoundVolume = 0.9,
@@ -1674,15 +1676,17 @@ function MultiFireAt()
 	local realCur, maxA = ReadAmmo(tool)
 	realCur = tonumber(realCur) or 0
 	maxA = math.clamp(tonumber(maxA) or tool:GetAttribute("MaxAmmo") or 8, 1, 12)
+	-- always clamp chamber to live ammo (ping desync → blanks)
 	if ST._sukChamber == nil then
-		ST._sukChamber = (realCur > 0) and realCur or maxA
-	end
-	if realCur > 0 and realCur < ST._sukChamber then
 		ST._sukChamber = realCur
+	else
+		ST._sukChamber = math.min(ST._sukChamber, realCur)
 	end
+	-- ClientAmmo lying "full" while server empty: blank streak forces reload
 	local cur = ST._sukChamber or 0
-	if cur <= 0 then
+	if realCur <= 0 or cur <= 0 then
 		ST._sukChamber = 0
+		ST._sukBlankStreak = 0
 		if not ST._reloadRunning then
 			pcall(function()
 				tool:SetAttribute("ClientAmmo", 0)
@@ -1692,6 +1696,7 @@ function MultiFireAt()
 		end
 		return
 	end
+	ST._sukAmmoBeforeShot = realCur
 
 	local bulletModel = BulletModel
 	if not bulletModel then
@@ -1751,8 +1756,27 @@ function MultiFireAt()
 		local cv = tool:FindFirstChild("CurrentAmmo")
 		if cv and (cv:IsA("NumberValue") or cv:IsA("IntValue")) then cv.Value = cur end
 	end)
+	-- after volley, if ClientAmmo never dropped vs pre-shot → server rejected shells
+	task.defer(function()
+		task.wait(0.05)
+		pcall(function()
+			local after = select(1, ReadAmmo(tool))
+			local before = tonumber(ST._sukAmmoBeforeShot) or after
+			if after >= before and before > 0 and (ST._sukChamber or 0) < before then
+				ST._sukBlankStreak = (ST._sukBlankStreak or 0) + 1
+			else
+				ST._sukBlankStreak = 0
+			end
+			if (ST._sukBlankStreak or 0) >= 2 then
+				ST._sukChamber = 0
+				ST._sukBlankStreak = 0
+				if not ST._reloadRunning then
+					task.spawn(function() pcall(InstantReload, tool) end)
+				end
+			end
+		end)
+	end)
 
-	-- REAL muzzle (server distance check) — without this packets are rejected
 	local fp = tool:FindFirstChild("Firepoint", true)
 	if not fp then
 		local base = tool:FindFirstChild("Base")
@@ -1781,19 +1805,8 @@ function MultiFireAt()
 
 	local toHead = hitPos - muzzle
 	local tpDir = (toHead.Magnitude > 0.05) and toHead.Unit or Vector3.new(0, 0, -1)
-	-- near skull for second Fire + hits; primary Fire MUST be from muzzle
 	local nearHead = hitPos - tpDir * 0.8
 	local vel = tpDir * 2000
-
-	local function firePayload(org)
-		local payload = {
-			velocity = 2000,
-			bullet = bulletModel,
-			origin = org,
-			direction = tpDir,
-		}
-		pcall(FireRemote.FireServer, FireRemote, tool, "Fire", payload)
-	end
 
 	local expandOn = ST.SUK_HeadExpand ~= false
 	local expandSz = math.clamp(tonumber(ST.SUK_HeadExpandSize) or 4.5, 1.5, 12)
@@ -1814,12 +1827,22 @@ function MultiFireAt()
 		end)
 	end
 
-	-- AP path: muzzle first (server accepts), then nearHead
-	firePayload(muzzle)
-	firePayload(nearHead)
-	pcall(markLocalShot, nearHead)
-
-	local headPos = hitPos
+	-- HOT PATH: only damage remotes (no Helper here — Helper competes for queue and drops Hits)
+	-- 1) muzzle Fire (server distance accept)
+	pcall(FireRemote.FireServer, FireRemote, tool, "Fire", {
+		velocity = 2000,
+		bullet = bulletModel,
+		origin = muzzle,
+		direction = tpDir,
+	})
+	-- 2) nearHead Fire (short path into skull)
+	pcall(FireRemote.FireServer, FireRemote, tool, "Fire", {
+		velocity = 2000,
+		bullet = bulletModel,
+		origin = nearHead,
+		direction = tpDir,
+	})
+	-- 3) FULL pellet Hits — same frame, never deferred (defer = drop / no reg)
 	local offsets = {
 		Vector3.zero,
 		tpDir * 0.25,
@@ -1828,20 +1851,20 @@ function MultiFireAt()
 		Vector3.new(-0.3, 0.15, 0),
 		Vector3.new(0, 0.4, 0),
 		Vector3.new(0, -0.15, 0),
+		tpDir * 0.1 + Vector3.new(0.12, 0.08, 0),
+		-tpDir * 0.1 + Vector3.new(-0.12, 0.08, 0),
 	}
 	for _, off in ipairs(offsets) do
-		local pos = headPos + off
-		local hitTbl = {
+		local pos = hitPos + off
+		pcall(FireRemote.FireServer, FireRemote, tool, "Hit", {
 			hit = head,
 			normal = -tpDir,
 			position = pos,
 			velocity = vel,
 			bullet_cframe = CFrame.lookAt(pos - tpDir * 0.12, pos),
-		}
-		pcall(FireRemote.FireServer, FireRemote, tool, "Hit", hitTbl)
+		})
 	end
-	HelperFire("Gun Base", "Hit", head, headPos, -tpDir, vel, bulletModel)
-	HelperFire("Fx", "Hitmarker", head)
+	pcall(markLocalShot, nearHead)
 	pcall(markKillCandidate, head.Parent)
 
 	if headBak and head then
@@ -1861,17 +1884,22 @@ function MultiFireAt()
 		end)
 	end
 
-	HelperFire("Fx", "Fire Bullet", tool, {
-		velocity = 2000,
-		bullet = bulletModel,
-		origin = nearHead,
-		direction = tpDir,
-	})
-	if ST.TracersEnabled and ST.TracerSelfEnabled then
-		pcall(CreateTracer, nearHead, headPos, ST.ColorSelf)
-	end
-	HelperFire("Fx", "Ammo", cur, maxA, false)
-	HelperFire("Gun Base", "Shot", tool)
+	-- cosmetics AFTER all Hits (does not steal slots from damage burst)
+	task.defer(function()
+		HelperFire("Gun Base", "Hit", head, hitPos, -tpDir, vel, bulletModel)
+		HelperFire("Fx", "Hitmarker", head)
+		HelperFire("Fx", "Fire Bullet", tool, {
+			velocity = 2000,
+			bullet = bulletModel,
+			origin = nearHead,
+			direction = tpDir,
+		})
+		HelperFire("Fx", "Ammo", cur, maxA, false)
+		HelperFire("Gun Base", "Shot", tool)
+		if ST.TracersEnabled and ST.TracerSelfEnabled then
+			pcall(CreateTracer, nearHead, hitPos, ST.ColorSelf)
+		end
+	end)
 end
 
 
@@ -2118,6 +2146,113 @@ function stopSky()
 	SkySavedCamSubject = nil
 	SkyTargetPlr = nil
 	_G.CLL_SkyActive = false
+	_G.CLL_SkyLastFire = nil
+end
+
+local function skyEnsureSpas()
+	local tool = GetSpas and GetSpas()
+	if tool and tool.Parent == LocalPlayer.Character then return tool end
+	pcall(function()
+		if EnsureSpasEquipped then EnsureSpasEquipped() end
+	end)
+	tool = GetSpas and GetSpas()
+	if tool and tool.Parent ~= LocalPlayer.Character then
+		local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+		if hum then pcall(function() hum:EquipTool(tool) end) end
+	end
+	return GetSpas and GetSpas()
+end
+
+-- PTP: real muzzle → real/local head, NO SUK multi-TP volley
+local function skyFireDirect(tool, head)
+	if not tool or not head or not head.Parent then return end
+	if not FireRemote or not FireRemote.Parent then
+		pcall(function()
+			local r = ReplicatedStorage:FindFirstChild("Remotes")
+			FireRemote = r and r:FindFirstChild("Fire")
+		end)
+	end
+	if not FireRemote then return end
+	local realCur = select(1, ReadAmmo(tool))
+	if (tonumber(realCur) or 0) <= 0 then
+		if InstantReload then task.spawn(function() pcall(InstantReload, tool) end) end
+		return
+	end
+	pcall(function()
+		tool:SetAttribute("Cooldown", false)
+		tool:SetAttribute("ClientCooldownUntil", 0)
+		tool:SetAttribute("Debounce", false)
+		tool:SetAttribute("CanFire", true)
+	end)
+	local fp = tool:FindFirstChild("Firepoint", true)
+	if not fp then
+		local base = tool:FindFirstChild("Base")
+		fp = base and base:FindFirstChild("Firepoint")
+	end
+	local muzzle = fp and (fp.WorldPosition or fp.Position)
+	if typeof(muzzle) ~= "Vector3" then
+		local char = LocalPlayer.Character
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+		muzzle = hrp and (hrp.Position + hrp.CFrame.LookVector * 1.4 + Vector3.new(0, 1.2, 0))
+	end
+	if typeof(muzzle) ~= "Vector3" then return end
+	local hitPos = head.Position
+	local dir = hitPos - muzzle
+	if dir.Magnitude < 0.05 then dir = Vector3.new(0, 0, -1) else dir = dir.Unit end
+	local bulletModel = BulletModel
+	if not bulletModel then
+		pcall(function()
+			local models = ReplicatedStorage:FindFirstChild("Models")
+			local bullets = models and models:FindFirstChild("Bullets")
+			bulletModel = bullets and bullets:FindFirstChild("Default")
+			BulletModel = bulletModel
+		end)
+	end
+	if not bulletModel then return end
+	local vel = dir * 2000
+	-- 1 shell from real muzzle (no bullet-TP origin)
+	pcall(FireRemote.FireServer, FireRemote, tool, "Fire", {
+		velocity = 2000,
+		bullet = bulletModel,
+		origin = muzzle,
+		direction = dir,
+	})
+	-- multi-Hit same frame = fast kills (still direct gun path)
+	local offsets = {
+		Vector3.zero,
+		dir * 0.22,
+		-dir * 0.15,
+		Vector3.new(0.28, 0.12, 0),
+		Vector3.new(-0.28, 0.12, 0),
+		Vector3.new(0, 0.35, 0),
+		Vector3.new(0, -0.12, 0),
+		dir * 0.1 + Vector3.new(0.12, 0.08, 0),
+		-dir * 0.1 + Vector3.new(-0.12, 0.08, 0),
+		Vector3.new(0.15, 0.2, 0.1),
+		Vector3.new(-0.15, 0.2, -0.1),
+		Vector3.new(0.1, -0.05, 0.12),
+		Vector3.new(-0.1, -0.05, -0.12),
+		Vector3.new(0, 0.15, 0),
+	}
+	for _, off in ipairs(offsets) do
+		local pos = hitPos + off
+		pcall(FireRemote.FireServer, FireRemote, tool, "Hit", {
+			hit = head,
+			normal = -dir,
+			position = pos,
+			velocity = vel,
+			bullet_cframe = CFrame.lookAt(pos - dir * 0.12, pos),
+		})
+	end
+	HelperFire("Gun Base", "Hit", head, hitPos, -dir, vel, bulletModel)
+	HelperFire("Gun Base", "Shot", tool)
+	pcall(function()
+		local ca = tonumber(tool:GetAttribute("ClientAmmo")) or tonumber(realCur) or 1
+		tool:SetAttribute("ClientAmmo", math.max(0, ca - 1))
+		tool:SetAttribute("CurrentAmmo", math.max(0, ca - 1))
+	end)
+	pcall(markLocalShot, muzzle)
+	pcall(markKillCandidate, head.Parent)
 end
 
 function startSky()
@@ -2160,51 +2295,23 @@ function startSky()
 		SkySavedCamSubject = cam and cam.CameraSubject
 	end)
 
-	-- force this one as SUK target
-	table.clear(SelectedTargets)
-	SelectedTargets[target] = true
-	if ST.SkyAutoSuk ~= false and not ST.isMultiSuk then
-		ST.isMultiSuk = true
-		SkyWeEnabledSuk = true
+	-- do NOT enable SUK — SKY is PTP (direct gun)
+	if SkyWeEnabledSuk then
+		ST.isMultiSuk = false
+		SkyWeEnabledSuk = false
 	end
 
 	local height = math.clamp(tonumber(ST.SkyHeight) or 300000, 5000, 500000)
-	local upCF = CFrame.new(root.Position.X, height, root.Position.Z)
 	pcall(function()
 		root.Anchored = false
-		root.CFrame = upCF
+		root.CFrame = CFrame.new(root.Position.X, height, root.Position.Z)
 		root.AssemblyLinearVelocity = Vector3.zero
 	end)
 
-	-- local visual of target (Archivable so meshes copy)
-	pcall(function() tChar.Archivable = true end)
-	for _, d in ipairs(tChar:GetDescendants()) do
-		pcall(function() d.Archivable = true end)
-	end
-	local ok, clone = pcall(function() return tChar:Clone() end)
-	if ok and clone then
-		SkyClone = clone
-		SkyClone.Name = "CLL_SKY_" .. target.Name
-		for _, d in ipairs(SkyClone:GetDescendants()) do
-			if d:IsA("BasePart") then
-				d.Anchored = true
-				d.CanCollide = false
-				d.CanQuery = false
-				d.CanTouch = false
-				if d.Name ~= "HumanoidRootPart" then
-					d.Transparency = math.min(d.Transparency, 0.15)
-				end
-			elseif d:IsA("Script") or d:IsA("LocalScript") then
-				d.Disabled = true
-			elseif d:IsA("Humanoid") then
-				d.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
-				d.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff
-			end
-		end
-		SkyClone.Parent = workspace
-	end
+	task.spawn(function()
+		pcall(skyEnsureSpas)
+	end)
 
-	-- first person lock
 	pcall(function()
 		LocalPlayer.CameraMode = Enum.CameraMode.LockFirstPerson
 		local cam = workspace.CurrentCamera
@@ -2215,9 +2322,10 @@ function startSky()
 	end)
 
 	if CLL_Notify then
-		CLL_Notify("SKY", "→ " .. (target.DisplayName or target.Name) .. " @ " .. tostring(math.floor(height)))
+		CLL_Notify("SKY / PTP", "→ " .. (target.DisplayName or target.Name))
 	end
 	_G.CLL_SkyActive = true
+	_G.CLL_SkyLastFire = 0
 
 	SkyConn = RunService.RenderStepped:Connect(function()
 		if not ST.SkyEnabled or ST.isUnloaded then return end
@@ -2227,7 +2335,6 @@ function startSky()
 		if not myRoot or not myHum or myHum.Health <= 0 then return end
 
 		local h = math.clamp(tonumber(ST.SkyHeight) or 300000, 5000, 500000)
-		-- keep yourself at height (soft)
 		if math.abs(myRoot.Position.Y - h) > 50 then
 			myRoot.CFrame = CFrame.new(myRoot.Position.X, h, myRoot.Position.Z) * (myRoot.CFrame - myRoot.CFrame.Position)
 			myRoot.AssemblyLinearVelocity = Vector3.zero
@@ -2238,82 +2345,41 @@ function startSky()
 			stopSky()
 			return
 		end
-		-- keep single target selected
-		if not SelectedTargets[plr] then
-			table.clear(SelectedTargets)
-			SelectedTargets[plr] = true
+		local tChar = plr.Character
+		local tHum = tChar and tChar:FindFirstChildOfClass("Humanoid")
+		local tHead = tChar and tChar:FindFirstChild("Head")
+		local tRoot = tChar and tChar:FindFirstChild("HumanoidRootPart")
+		if not tChar or not tHum or tHum.Health <= 0 or not tHead then
+			return
 		end
 
 		local dist = math.clamp(tonumber(ST.SkyFrontDist) or 14, 6, 40)
 		local look = myRoot.CFrame.LookVector
 		local flat = Vector3.new(look.X, 0, look.Z)
 		if flat.Magnitude < 0.05 then flat = Vector3.new(0, 0, -1) else flat = flat.Unit end
-		local puppetPos = myRoot.Position + flat * dist + Vector3.new(0, 1.5, 0)
+		local puppetPos = myRoot.Position + flat * dist + Vector3.new(0, 1.2, 0)
+		local face = CFrame.lookAt(puppetPos, myRoot.Position)
 
-		-- place local puppet in front, face us
-		if SkyClone and SkyClone.Parent then
-			local cRoot = SkyClone:FindFirstChild("HumanoidRootPart") or SkyClone.PrimaryPart
-			if cRoot then
-				local face = CFrame.lookAt(puppetPos, myRoot.Position)
-				pcall(function()
-					SkyClone:PivotTo(face)
-					cRoot.Anchored = true
-					cRoot.CFrame = face
-				end)
+		-- LOCAL pin of the REAL character (not a clone) — PTP
+		pcall(function()
+			if tRoot then
+				tRoot.CFrame = face
+				tRoot.AssemblyLinearVelocity = Vector3.zero
+				tRoot.AssemblyAngularVelocity = Vector3.zero
 			end
-		elseif plr.Character then
-			-- recreate if lost
-			pcall(function()
-				local tc = plr.Character
-				tc.Archivable = true
-				for _, d in ipairs(tc:GetDescendants()) do d.Archivable = true end
-				local c = tc:Clone()
-				if c then
-					skyDestroyClone()
-					SkyClone = c
-					SkyClone.Name = "CLL_SKY_" .. plr.Name
-					for _, d in ipairs(SkyClone:GetDescendants()) do
-						if d:IsA("BasePart") then
-							d.Anchored = true; d.CanCollide = false; d.CanQuery = false
-						elseif d:IsA("Script") or d:IsA("LocalScript") then
-							d.Disabled = true
-						end
-					end
-					SkyClone.Parent = workspace
-				end
-			end)
-		end
+			if tHead then
+				tHead.CFrame = face + Vector3.new(0, 1.2, 0)
+			end
+		end)
 
-		-- FP camera locked toward puppet (or real head if no clone)
-		local cam = workspace.CurrentCamera
-		local aimPart = nil
-		if SkyClone then
-			aimPart = SkyClone:FindFirstChild("Head") or SkyClone:FindFirstChild("HumanoidRootPart")
-		end
-		-- real body aim for hitreg (void-safe)
-		local realChar = plr.Character
-		local realHead = realChar and (realChar:FindFirstChild("Head") or realChar:FindFirstChild("HumanoidRootPart"))
-		if realHead then
-			_G.CLL_AimPos = realHead.Position
-			_G.CLL_AimPart = realHead
-			_G.CLL_AimChar = realChar
-		elseif aimPart then
-			_G.CLL_AimPos = aimPart.Position
-			_G.CLL_AimPart = aimPart
-		end
-		if cam and myHum then
-			cam.CameraType = Enum.CameraType.Custom
-			cam.CameraSubject = myHum
-			pcall(function() LocalPlayer.CameraMode = Enum.CameraMode.LockFirstPerson end)
-			-- hard-look at puppet so FP view is only them
-			local lookAt = aimPart and aimPart.Position or (realHead and realHead.Position)
-			if lookAt then
-				local eye = myRoot.Position + Vector3.new(0, 1.6, 0)
-				cam.CFrame = CFrame.lookAt(eye, lookAt)
-			end
+		local tool = skyEnsureSpas()
+		local delay = math.clamp(tonumber(ST.SkyFireDelay) or 0.08, 0.03, 0.5)
+		local last = tonumber(_G.CLL_SkyLastFire) or 0
+		if tool and tool.Parent == myChar and (os.clock() - last) >= delay then
+			_G.CLL_SkyLastFire = os.clock()
+			pcall(skyFireDirect, tool, tHead)
 		end
 	end)
-	table.insert(Connections, SkyConn)
 end
 
 function toggleSky(v)
@@ -5302,7 +5368,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v12.33-cx", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v12.36-da", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(150, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -6119,7 +6185,7 @@ function buildTarget()
 	slider(scroll, y, L("t_suk_rps"), 1, 30, ST.SUK_FIRERATE_RPS, 1, function(v) ST.SUK_FIRERATE_RPS = v end, function() return ST.SUK_FIRERATE_RPS end, L("d_suk_rps")); y += 58
 	slider(scroll, y, L("t_suk_delay"), 0.01, 0.5, ST.SUK_FireDelay, 0.01, function(v) ST.SUK_FireDelay = v end, function() return ST.SUK_FireDelay end, L("d_suk_delay")); y += 58
 	slider(scroll, y, L("t_suk_targets"), 1, 16, ST.SUK_MaxPerTick, 1, function(v) ST.SUK_MaxPerTick = v end, function() return ST.SUK_MaxPerTick end, L("d_suk_targets")); y += 58
-	toggle(scroll, y, "SKY", function(v) toggleSky(v) end, false, function() return ST.SkyEnabled == true end, "TP up → local target puppet → FP lock → auto SUK on real body (void-safe). Select target first."); y += 54
+	toggle(scroll, y, "SKY (PTP)", function(v) toggleSky(v) end, false, function() return ST.SkyEnabled == true end, "PTP/ptplk: you + target local in void, Spas auto, direct gun shots to head (NOT SUK). Select target first."); y += 54
 	slider(scroll, y, "SKY Height", 10000, 500000, ST.SkyHeight or 300000, 5000, function(v) ST.SkyHeight = v end, function() return ST.SkyHeight or 300000 end, "Studs above map (default 300000)."); y += 58
 	slider(scroll, y, "SKY Front Dist", 6, 40, ST.SkyFrontDist or 14, 1, function(v) ST.SkyFrontDist = v end, function() return ST.SkyFrontDist or 14 end, "How far the local puppet stands in front of you."); y += 58
 
@@ -6445,7 +6511,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v12.33-cx"
+	vBuild.Text = "v12.36-da"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
