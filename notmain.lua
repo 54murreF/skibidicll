@@ -2425,20 +2425,6 @@ function startSky()
 	end)
 end
 
-		tHead.CFrame = face + Vector3.new(0, 1.2, 0)
-			end
-		end)
-
-		local tool = skyEnsureSpas()
-		local delay = math.clamp(tonumber(ST.SkyFireDelay) or 0.08, 0.03, 0.5)
-		local last = tonumber(_G.CLL_SkyLastFire) or 0
-		if tool and tool.Parent == myChar and (os.clock() - last) >= delay then
-			_G.CLL_SkyLastFire = os.clock()
-			pcall(skyFireDirect, tool, tHead)
-		end
-	end)
-end
-
 function toggleSky(v)
 	if v then
 		ST.SkyEnabled = true
