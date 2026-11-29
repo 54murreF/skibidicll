@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v12.37-db (SKY aim head + TP spas + restore pos)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v12.37-db (stopSky syntax fix)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -2143,7 +2143,25 @@ function stopSky()
 			LocalPlayer.CameraMode = Enum.CameraMode.Classic
 		end
 		local cam = workspace.CurrentCamera
-		if cam local function skyEnsureSpas()
+		if cam and SkySavedCamSubject then
+			cam.CameraSubject = SkySavedCamSubject
+			cam.CameraType = Enum.CameraType.Custom
+		end
+	end)
+	if SkyWeEnabledSuk then
+		ST.isMultiSuk = false
+		SkyWeEnabledSuk = false
+		pcall(clearSukReloadState)
+	end
+	SkySavedCF = nil
+	SkySavedCamMode = nil
+	SkySavedCamSubject = nil
+	SkyTargetPlr = nil
+	_G.CLL_SkyActive = false
+	_G.CLL_SkyLastFire = nil
+end
+
+local function skyEnsureSpas()
 	local tool = GetSpas and GetSpas()
 	if tool and tool.Parent == LocalPlayer.Character then return tool end
 	if tool then
