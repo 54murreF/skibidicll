@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v12.48-dm (SKY real-player pin + FE seat invis exact)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v12.49-dn (invis void TP + disable return + full unload flags)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -5514,7 +5514,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v12.48-dm", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v12.49-dn", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(150, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -6139,14 +6139,12 @@ end
 
 
 
--- ==================== LOCAL INVIS (exact Fe-invisible-V2 seat method) ====================
--- savedpos → MoveTo(far) → Seat+Weld(Torso) → Seat.CFrame = savedpos
--- Character stays controllable via normal Humanoid.
--- NOTE: FE desync = others may see you lag/stuck; gun remotes use SERVER position,
--- so shooting while invisible can miss / fail reload. Expected for this method.
+
+-- ==================== LOCAL INVIS (Fe-invisible seat + hard void hop) ====================
 local LI = {
 	seat = nil,
-	savedCF = nil,
+	savedCF = nil,   -- where we enabled
+	liveCF = nil,    -- last client position while invisible (return here on disable)
 	on = false,
 }
 
@@ -6168,29 +6166,54 @@ local function LI_SetTransparency(trans)
 	end
 end
 
+local function LI_TrackConn()
+	if LI._track then pcall(function() LI._track:Disconnect() end) LI._track = nil end
+	LI._track = RunService.Heartbeat:Connect(function()
+		if not ST.LocalInvisEnabled then return end
+		local _, _, root = getCharacterParts()
+		if root then
+			LI.liveCF = root.CFrame
+		elseif LI.seat and LI.seat.Parent then
+			LI.liveCF = LI.seat.CFrame
+		end
+	end)
+end
+
 local function SetLocalInvis(on)
 	on = on and true or false
-	if on == LI.on and on == ST.LocalInvisEnabled then
-		if on and LI.seat and LI.seat.Parent then return end
-		if not on and not LI.seat then ST.LocalInvisEnabled = false; return end
-	end
 	ST.LocalInvisEnabled = on
-	LI.on = on
 
 	if not on then
-		LI_SetTransparency(0)
+		-- return to where WE stood while invisible (liveCF), not only enable spot
+		local returnCF = LI.liveCF or LI.savedCF
 		LocalInvisCleanup()
+		if LI._track then pcall(function() LI._track:Disconnect() end) LI._track = nil end
+		LI_SetTransparency(0)
 		local char, hum, root = getCharacterParts()
-		if root and LI.savedCF then
+		if root and returnCF then
 			pcall(function()
 				root.AssemblyLinearVelocity = Vector3.zero
-				root.CFrame = LI.savedCF
+				root.AssemblyAngularVelocity = Vector3.zero
+				root.CFrame = returnCF
+			end)
+			task.defer(function()
+				local _, _, r = getCharacterParts()
+				if r and returnCF then
+					pcall(function() r.CFrame = returnCF end)
+				end
 			end)
 		end
 		LI.savedCF = nil
+		LI.liveCF = nil
+		LI.on = false
 		if CLL_Notify then CLL_Notify("Local Invis", "OFF") end
 		return
 	end
+
+	if LI.on and LI.seat and LI.seat.Parent then
+		return
+	end
+	LI.on = true
 
 	local char, hum, root = getCharacterParts()
 	if not char or not root then
@@ -6203,45 +6226,55 @@ local function SetLocalInvis(on)
 	LocalInvisCleanup()
 	LI_SetTransparency(0.75)
 	LI.savedCF = root.CFrame
+	LI.liveCF = root.CFrame
 
-	-- dynamic "seat island" near player (NOT hardcoded map coords from other games)
-	local seatTeleportPosition = root.Position + Vector3.new(0, 100, 0)
+	-- hard void hop (not a tiny +100) so server sees leave
+	local voidPos = Vector3.new(
+		root.Position.X + math.random(500, 1200) * (math.random(0, 1) == 0 and -1 or 1),
+		math.clamp(root.Position.Y + math.random(800, 2000), 500, 5000),
+		root.Position.Z + math.random(500, 1200) * (math.random(0, 1) == 0 and -1 or 1)
+	)
 
 	task.spawn(function()
 		local character = LocalPlayer.Character
-		if not character then return end
-		local humanoidRootPart = character:FindFirstChild("HumanoidRootPart")
-		if not humanoidRootPart then return end
-		local savedpos = LI.savedCF or humanoidRootPart.CFrame
+		if not character or not ST.LocalInvisEnabled then return end
+		local hrp = character:FindFirstChild("HumanoidRootPart")
+		if not hrp then return end
+		local savedpos = LI.savedCF or hrp.CFrame
 
-		pcall(function() character:MoveTo(seatTeleportPosition) end)
+		-- 1) force CFrame + MoveTo into void
+		pcall(function()
+			hrp.AssemblyLinearVelocity = Vector3.zero
+			hrp.CFrame = CFrame.new(voidPos)
+			character:MoveTo(voidPos)
+		end)
+		task.wait(0.12)
+		pcall(function()
+			local r = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+			if r then
+				r.CFrame = CFrame.new(voidPos)
+				r.AssemblyLinearVelocity = Vector3.zero
+			end
+		end)
 		task.wait(0.08)
 
 		character = LocalPlayer.Character
-		humanoidRootPart = character and character:FindFirstChild("HumanoidRootPart")
-		if not humanoidRootPart then
-			ST.LocalInvisEnabled = false
-			LI.on = false
+		hrp = character and character:FindFirstChild("HumanoidRootPart")
+		if not character or not hrp or not ST.LocalInvisEnabled then
 			LI_SetTransparency(0)
-			return
-		end
-		-- void safety
-		if humanoidRootPart.Position.Y < -50 then
-			pcall(function() character:MoveTo(savedpos.Position) end)
-			ST.LocalInvisEnabled = false
 			LI.on = false
-			LI_SetTransparency(0)
-			if CLL_Notify then CLL_Notify("Local Invis", "Failed (void)") end
+			ST.LocalInvisEnabled = false
 			return
 		end
 
+		-- 2) seat at void, weld torso, then pull seat to saved world CF (FE method)
 		local Seat = Instance.new("Seat")
 		Seat.Name = "invischair"
 		Seat.Anchored = false
 		Seat.CanCollide = false
 		Seat.Transparency = 1
 		Seat.Size = Vector3.new(2, 0.2, 2)
-		Seat.Position = seatTeleportPosition
+		Seat.CFrame = hrp.CFrame
 		Seat.Parent = workspace
 		LI.seat = Seat
 
@@ -6252,6 +6285,7 @@ local function SetLocalInvis(on)
 			ST.LocalInvisEnabled = false
 			LI.on = false
 			LI_SetTransparency(0)
+			pcall(function() hrp.CFrame = savedpos end)
 			if CLL_Notify then CLL_Notify("Local Invis", "No Torso") end
 			return
 		end
@@ -6263,12 +6297,9 @@ local function SetLocalInvis(on)
 
 		task.wait()
 		pcall(function() Seat.CFrame = savedpos end)
+		LI.liveCF = savedpos
+		LI_TrackConn()
 
-		if not ST.LocalInvisEnabled then
-			LocalInvisCleanup()
-			LI_SetTransparency(0)
-			return
-		end
 		if CLL_Notify then CLL_Notify("Local Invis", "ON") end
 	end)
 end
@@ -6836,7 +6867,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v12.48-dm"
+	vBuild.Text = "v12.49-dn"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
@@ -7153,7 +7184,20 @@ function buildSettings()
 			rawset(_G, "CLL_LOADED", nil)
 			rawset(_G, "CLL_RUNNING", nil)
 			rawset(_G, "CLL_FROM_LOADER", nil)
+			rawset(_G, "CLL_LOADED_BY_LOADER", nil)
 			rawset(_G, "CLL_SPEC_LOADER_RAN", nil)
+			rawset(_G, "CLL_BOOT_TOKEN", nil)
+			-- destroy any leftover UI so loader isCllAlive() is false
+			local pg = LocalPlayer:FindFirstChild("PlayerGui")
+			if pg then
+				for _, n in ipairs({"CLL", "CLL_GUI", "CLL_Menu", "CLLGui"}) do
+					local g = pg:FindFirstChild(n)
+					if g then g:Destroy() end
+				end
+				for _, g in ipairs(pg:GetChildren()) do
+					if g.Name:lower():find("cll") then pcall(function() g:Destroy() end) end
+				end
+			end
 		end)
 		pcall(function() local s = game:GetService("SoundService"):FindFirstChild("CLL_MenuMusic"); if s then s:Stop(); s:Destroy() end end)
 		-- kill every feature flag
