@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v12.45-dj (Local Invis grounded walk, no fly)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v12.45-dj (Local Invis grounded + syntax fix)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -6113,8 +6113,6 @@ function buildFeaturePage(page, sectionTitle, features)
 end
 
 -- Pages
-function buildCombat()
-	buildFeaturePage(
 
 -- ==================== LOCAL INVIS (seat-weld, GROUNDED walk — not fly) ====================
 local LI = {
@@ -6296,6 +6294,22 @@ local function SetLocalInvis(on)
 	if CLL_Notify then CLL_Notify("Local Invis", "ON") end
 end
 
+pcall(function()
+	LocalPlayer.CharacterAdded:Connect(function()
+		if ST.LocalInvisEnabled then
+			task.defer(function()
+				LocalInvisCleanup()
+				task.wait(0.4)
+				if ST.LocalInvisEnabled and not ST.isUnloaded then
+					SetLocalInvis(true)
+				end
+			end)
+		end
+	end)
+end)
+
+function buildCombat()
+	buildFeaturePage(
 pages.Combat, "ATTACK", {
 		{ name = "Silent Aim", nameKey = "t_silent", descKey = "d_silent", initial = false, getState = function() return ST.SilentAimEnabled end, onToggle = function(v) ST.SilentAimEnabled = v; updateFOVCircle() end, buildDetail = function(d)
 			detailSlider(d, 1, "FOV", 10, 360, ST.SilentAimFOV or 90, 1, function(v) ST.SilentAimFOV = v; updateFOVCircle() end)
