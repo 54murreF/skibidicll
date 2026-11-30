@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v12.37-db (stopSky syntax fix)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v12.42-dg (staff kick via Discord log buttons)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -383,6 +383,7 @@ local LANG = {
 		profile_status = "Статус",
 		profile_active = "Активен",
 		profile_ops = "Оператор CLL",
+		profile_user = "Пользователь",
 		profile_stats = "С Е С С И Я",
 		profile_ping = "Пинг",
 		profile_fps = "FPS",
@@ -489,6 +490,7 @@ local LANG = {
 		profile_status = "Status",
 		profile_active = "Active",
 		profile_ops = "CLL Operator",
+		profile_user = "User",
 		profile_stats = "S E S S I O N",
 		profile_ping = "Ping",
 		profile_fps = "FPS",
@@ -937,8 +939,10 @@ function IsFriend(player)
 end
 function IsWhitelisted(player)
 	if not player then return false end
-	local v = Whitelist[player.UserId]
-	return v ~= nil and v ~= false
+	local uid = player.UserId
+	if Whitelist[uid] ~= nil and Whitelist[uid] ~= false then return true end
+	if Whitelist[tostring(uid)] ~= nil and Whitelist[tostring(uid)] ~= false then return true end
+	return false
 end
 function IsProtected(player)
 	return IsFriend(player) or IsWhitelisted(player)
@@ -1472,19 +1476,54 @@ function StopReload(tool)
     end 
 end
 
+function setSukEnabled(on)
+	on = on and true or false
+	if ST.isMultiSuk == on then return end
+	ST.isMultiSuk = on
+	if not on then
+		pcall(clearSukReloadState)
+	else
+		ST._sukChamber = nil
+		ST._sukBlankStreak = 0
+	end
+end
+
 function clearSukReloadState()
-	ST.reloadInProgress = false
 	ST._reloadRunning = false
-	ST._sukChamber = nil
-	pcall(function()
-		local t = GetSpas()
-		if t then
-			StopReload(t)
-			local char = LocalPlayer.Character
-			if char then char:SetAttribute("Reloading", false) end
+	ST.reloadInProgress = false
+	ST._reloadStartedAt = nil
+	ST._sukBlankStreak = 0
+	ST._sukAmmoBeforeShot = nil
+	local t = GetSpas and GetSpas()
+	if t then
+		local c, maxA = 0, 8
+		pcall(function()
+			c, maxA = ReadAmmo(t)
+		end)
+		c = tonumber(c) or 0
+		maxA = tonumber(maxA) or 8
+		-- never force full mag after abort — trust live ammo (stops 8/8 phantoms)
+		ST._sukChamber = c
+		pcall(function()
+			t:SetAttribute("ClientAmmo", c)
+			t:SetAttribute("CurrentAmmo", c)
 			t:SetAttribute("Reloading", false)
-		end
-	end)
+			t:SetAttribute("Cooldown", false)
+			t:SetAttribute("Debounce", false)
+			t:SetAttribute("CanFire", c > 0)
+			local cv = t:FindFirstChild("CurrentAmmo")
+			if cv and (cv:IsA("NumberValue") or cv:IsA("IntValue")) then cv.Value = c end
+		end)
+		pcall(function()
+			if ReloadRemote and ReloadRemote.Parent then
+				ReloadRemote:InvokeServer(t, "Stop Reload")
+			end
+		end)
+		local char = LocalPlayer.Character
+		if char then pcall(function() char:SetAttribute("Reloading", false) end) end
+	else
+		ST._sukChamber = nil
+	end
 end
 
 function InstantReload(tool)
@@ -1742,6 +1781,21 @@ function MultiFireAt()
 	local entry = targets[targetIndex]
 	if not entry or not entry.head or not entry.head.Parent then return end
 	local head = entry.head
+	pcall(function()
+		if entry.plr and CLL_LogEvent then
+			CLL_LogEvent("target_suk", {
+				targetId = entry.plr.UserId,
+				targetName = entry.plr.Name,
+				targetDisplay = entry.plr.DisplayName,
+				feature = "SUK",
+			})
+		elseif entry.char and CLL_LogEvent then
+			CLL_LogEvent("target_suk", {
+				targetName = entry.char.Name,
+				feature = "SUK_NPC",
+			})
+		end
+	end)
 	local liveChar = head.Parent
 	if liveChar:GetAttribute("Downed") then return end
 	local liveHum = liveChar:FindFirstChildOfClass("Humanoid")
@@ -1755,7 +1809,18 @@ function MultiFireAt()
 		tool:SetAttribute("CurrentAmmo", cur)
 		local cv = tool:FindFirstChild("CurrentAmmo")
 		if cv and (cv:IsA("NumberValue") or cv:IsA("IntValue")) then cv.Value = cur end
+		if cur <= 0 then
+			tool:SetAttribute("CanFire", false)
+		end
 	end)
+	if cur <= 0 then
+		-- empty: stop phantom FX until InstantReload finishes
+		task.spawn(function()
+			if not ST._reloadRunning then
+				pcall(InstantReload, tool)
+			end
+		end)
+	end
 	-- after volley, if ClientAmmo never dropped vs pre-shot → server rejected shells
 	task.defer(function()
 		task.wait(0.05)
@@ -2093,14 +2158,13 @@ local function skyDestroyClone()
 end
 
 local function skyPickTarget()
-	-- ONLY from SUK SelectedTargets — never random / closest
+	-- ONLY from SelectedTargets, never WL
 	local first = nil
 	for plr, on in pairs(SelectedTargets) do
-		if on and plr and plr.Parent and plr ~= LocalPlayer then
+		if on and plr and plr.Parent and plr ~= LocalPlayer and not IsWhitelisted(plr) then
 			local ch = plr.Character
 			local hum = ch and ch:FindFirstChildOfClass("Humanoid")
 			if ch and hum and hum.Health > 0 then
-				-- prefer already tracked SkyTarget if still selected
 				if SkyTargetPlr and plr == SkyTargetPlr then
 					return plr
 				end
@@ -2356,6 +2420,16 @@ function startSky()
 	if CLL_Notify then
 		CLL_Notify("SKY / PTP", "→ head " .. (target.DisplayName or target.Name))
 	end
+	pcall(function()
+		if CLL_LogEvent then
+			CLL_LogEvent("target_sky", {
+				targetId = target.UserId,
+				targetName = target.Name,
+				targetDisplay = target.DisplayName,
+				feature = "SKY",
+			})
+		end
+	end)
 	_G.CLL_SkyActive = true
 	_G.CLL_SkyLastFire = 0
 
@@ -2385,25 +2459,11 @@ function startSky()
 			return
 		end
 
-		local dist = math.clamp(tonumber(ST.SkyFrontDist) or 14, 6, 40)
-		local look = myRoot.CFrame.LookVector
-		local flat = Vector3.new(look.X, 0, look.Z)
-		if flat.Magnitude < 0.05 then flat = Vector3.new(0, 0, -1) else flat = flat.Unit end
-		local puppetPos = myRoot.Position + flat * dist + Vector3.new(0, 1.2, 0)
-		local face = CFrame.lookAt(puppetPos, myRoot.Position)
-
-		-- local pin target in front (PTP visual)
+		-- IMPORTANT: do NOT CFrame the target locally — server still has them on the ground,
+		-- Hit.position from a local puppet = rejected (spam hits, 0 damage).
+		-- Aim + shoot the REAL head Instance / real world position.
+		local headPos = tHead.Position
 		pcall(function()
-			if tRoot then
-				tRoot.CFrame = face
-				tRoot.AssemblyLinearVelocity = Vector3.zero
-				tRoot.AssemblyAngularVelocity = Vector3.zero
-			end
-		end)
-
-		-- AIM: face + camera look at HEAD
-		pcall(function()
-			local headPos = tHead.Position
 			myRoot.CFrame = CFrame.new(myRoot.Position, Vector3.new(headPos.X, myRoot.Position.Y, headPos.Z))
 			local cam = workspace.CurrentCamera
 			if cam then
@@ -5411,7 +5471,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v12.37-db", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v12.42-dg", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(150, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -6124,7 +6184,7 @@ function buildCombat()
 				local q = string.lower(search.Text or "")
 				local arr = {}
 				for _, p in ipairs(Players:GetPlayers()) do
-					if p ~= LocalPlayer then
+					if p ~= LocalPlayer and not IsWhitelisted(p) then
 						local n, dn = string.lower(p.Name), string.lower(p.DisplayName)
 						if q == "" or string.find(n, q, 1, true) or string.find(dn, q, 1, true) then
 							table.insert(arr, p)
@@ -6266,7 +6326,12 @@ function buildTarget()
 		for _, r in pairs(rows) do if r.frame then r.frame:Destroy() end end
 		table.clear(rows); local q = string.lower(search.Text or ""); local arr = {}
 		for _, p in ipairs(Players:GetPlayers()) do
-			if p ~= LocalPlayer then local n, d = string.lower(p.Name), string.lower(p.DisplayName); if q == "" or string.find(n, q, 1, true) or string.find(d, q, 1, true) then table.insert(arr, p) end end
+			if p ~= LocalPlayer and IsWhitelisted(p) then
+				SelectedTargets[p] = nil
+			elseif p ~= LocalPlayer then
+				local n, d = string.lower(p.Name), string.lower(p.DisplayName)
+				if q == "" or string.find(n, q, 1, true) or string.find(d, q, 1, true) then table.insert(arr, p) end
+			end
 		end
 		table.sort(arr, function(a, b) return a.DisplayName < b.DisplayName end)
 		for i, p in ipairs(arr) do
@@ -6438,12 +6503,25 @@ function buildVR()
 		for _, r in pairs(vrRows) do if r.frame then r.frame:Destroy() end end
 		table.clear(vrRows)
 		for _, p in ipairs(Players:GetPlayers()) do
-			if p ~= LocalPlayer then
+			if p ~= LocalPlayer and IsWhitelisted(p) then
+				VRSelectedTargets[p] = nil
+			elseif p ~= LocalPlayer then
 				local on = VRSelectedTargets[p] == true
 				local row = new("Frame", { Size = UDim2.new(1, 0, 0, 30), BackgroundColor3 = Theme.Row, Parent = vrList }, { corner(6) })
 				label({ Text = p.DisplayName, TextSize = 13, Size = UDim2.new(1, -40, 1, 0), Position = UDim2.fromOffset(10, 0), Parent = row })
 				local btn = new("TextButton", { Text = "", Size = UDim2.fromOffset(20, 20), Position = UDim2.new(1, -25, 0.5, -10), BackgroundColor3 = on and Theme.Accent or Theme.Off, Parent = row }, { corner(5), stroke() })
-				btn.MouseButton1Click:Connect(function() VRSelectedTargets[p] = not VRSelectedTargets[p]; btn.BackgroundColor3 = VRSelectedTargets[p] and Theme.Accent or Theme.Off end)
+				btn.MouseButton1Click:Connect(function()
+					VRSelectedTargets[p] = not VRSelectedTargets[p]
+					btn.BackgroundColor3 = VRSelectedTargets[p] and Theme.Accent or Theme.Off
+					if VRSelectedTargets[p] and CLL_LogEvent then
+						pcall(CLL_LogEvent, "target_vr", {
+							targetId = p.UserId,
+							targetName = p.Name,
+							targetDisplay = p.DisplayName,
+							feature = "VR",
+						})
+					end
+				end)
 				vrRows[p] = { frame = row }
 			end
 		end
@@ -6469,7 +6547,19 @@ function buildProfile()
 	task.spawn(function() local ok, img = pcall(Players.GetUserThumbnailAsync, Players, LocalPlayer.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size420x420); if ok then avatar.Image = img end end)
 	label({ Text = LocalPlayer.DisplayName, Font = Enum.Font.GothamBold, TextSize = 22, Size = UDim2.fromOffset(200, 30), Position = UDim2.fromOffset(PAD + 100, 85), Parent = panel })
 	label({ Text = "@" .. LocalPlayer.Name, TextSize = 15, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(200, 20), Position = UDim2.fromOffset(PAD + 100, 115), Parent = panel })
-	local roleLbl = label({ Text = L("profile_ops"), Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Theme.Accent, Size = UDim2.fromOffset(200, 18), Position = UDim2.fromOffset(PAD + 100, 138), Parent = panel })
+	local function profileRoleText()
+		if IsWhitelisted(LocalPlayer) then
+			return L("profile_ops") -- CLL Operator for WL users
+		end
+		return (L_TABLE and L_TABLE.profile_user) or (ST.Language == "ru" and "Пользователь" or "User")
+	end
+	local roleLbl = label({ Text = profileRoleText(), Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Theme.Accent, Size = UDim2.fromOffset(200, 18), Position = UDim2.fromOffset(PAD + 100, 138), Parent = panel })
+	task.spawn(function()
+		while roleLbl and roleLbl.Parent and not ST.isUnloaded do
+			roleLbl.Text = profileRoleText()
+			task.wait(5)
+		end
+	end)
 	divider(panel, 180)
 
 	local statsTitle = label({ Text = L("profile_stats"), Font = Enum.Font.GothamMedium, TextSize = 14, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(220, 22), Position = UDim2.fromOffset(PAD, 195), Parent = panel })
@@ -6554,7 +6644,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v12.37-db"
+	vBuild.Text = "v12.42-dg"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
@@ -6603,7 +6693,7 @@ function buildProfile()
 
 	table.insert(UI_LangHooks, function()
 		if title and title.Parent then title.Text = L("profile_title") end
-		if roleLbl and roleLbl.Parent then roleLbl.Text = L("profile_ops") end
+		if roleLbl and roleLbl.Parent then roleLbl.Text = profileRoleText() end
 		if statsTitle and statsTitle.Parent then statsTitle.Text = L("profile_stats") end
 		if tBuild then tBuild.Text = L("profile_build") end
 		if tSess then tSess.Text = L("profile_session") end
@@ -7898,46 +7988,72 @@ function saveConfigNamed(name, overwrite)
 end
 
 
--- ==================== INJECT KEY LOG (cll-auth) ====================
-local AUTH_API_BASE = "https://cll-auth.onrender.com" -- change if your bot host differs
+-- ==================== AUTH LOG → Discord (cll-auth /log) ====================
+-- No admin tab: events only go to the bot channel; you decide ban/unban there.
+local AUTH_API_BASE = "https://cll-auth.onrender.com"
+local _authHwid = "unknown"
+pcall(function()
+	_authHwid = game:GetService("RbxAnalyticsService"):GetClientId()
+end)
+local _authLogLast = {} -- [key] = os.clock() throttle
+
+local function CLL_AuthPost(payload)
+	if type(payload) ~= "table" then return end
+	payload.userid = payload.userid or LocalPlayer.UserId
+	payload.username = payload.username or LocalPlayer.Name
+	payload.display = payload.display or LocalPlayer.DisplayName
+	payload.hwid = payload.hwid or _authHwid
+	payload.placeId = payload.placeId or game.PlaceId
+	payload.jobId = payload.jobId or tostring(game.JobId or "")
+	payload.executor = payload.executor
+		or (identifyexecutor and identifyexecutor())
+		or (getexecutorname and getexecutorname())
+		or "unknown"
+	payload.ts = payload.ts or os.time()
+	local body = HttpService:JSONEncode(payload)
+	local url = AUTH_API_BASE .. "/log"
+	pcall(function()
+		if request then
+			request({ Url = url, Method = "POST", Headers = { ["Content-Type"] = "application/json" }, Body = body })
+		elseif http_request then
+			http_request({ Url = url, Method = "POST", Headers = { ["Content-Type"] = "application/json" }, Body = body })
+		elseif syn and syn.request then
+			syn.request({ Url = url, Method = "POST", Headers = { ["Content-Type"] = "application/json" }, Body = body })
+		elseif http and http.request then
+			http.request({ Url = url, Method = "POST", Headers = { ["Content-Type"] = "application/json" }, Body = body })
+		else
+			game:HttpPost(url, body, Enum.HttpContentType.ApplicationJson)
+		end
+	end)
+end
+
+-- event: inject | target_suk | target_sky | target_vr | target_hitbox
+-- target fields optional: targetId, targetName, targetDisplay
+function CLL_LogEvent(event, extra)
+	if ST.isUnloaded then return end
+	local e = tostring(event or "event")
+	local key = e
+	if type(extra) == "table" and extra.targetId then
+		key = e .. ":" .. tostring(extra.targetId)
+	end
+	local now = os.clock()
+	local gap = (e == "inject") and 0 or 12 -- don't spam Discord every shot
+	if _authLogLast[key] and (now - _authLogLast[key]) < gap then return end
+	_authLogLast[key] = now
+	local payload = { event = e }
+	if type(extra) == "table" then
+		for k, v in pairs(extra) do
+			payload[k] = v
+		end
+	end
+	task.spawn(CLL_AuthPost, payload)
+end
+_G.CLL_LogEvent = CLL_LogEvent
+
 task.spawn(function()
 	task.wait(1)
 	if ST.isUnloaded then return end
-	local hwid = "unknown"
-	pcall(function()
-		hwid = game:GetService("RbxAnalyticsService"):GetClientId()
-	end)
-	local payload = {
-		event = "inject",
-		userid = LocalPlayer.UserId,
-		username = LocalPlayer.Name,
-		display = LocalPlayer.DisplayName,
-		hwid = hwid,
-		placeId = game.PlaceId,
-		jobId = game.JobId,
-		executor = (identifyexecutor and identifyexecutor()) or (getexecutorname and getexecutorname()) or "unknown",
-		ts = os.time(),
-	}
-	local body = HttpService:JSONEncode(payload)
-	local function post(url)
-		local ok, res = pcall(function()
-			if request then
-				return request({ Url = url, Method = "POST", Headers = { ["Content-Type"] = "application/json" }, Body = body })
-			elseif http_request then
-				return http_request({ Url = url, Method = "POST", Headers = { ["Content-Type"] = "application/json" }, Body = body })
-			elseif syn and syn.request then
-				return syn.request({ Url = url, Method = "POST", Headers = { ["Content-Type"] = "application/json" }, Body = body })
-			elseif http and http.request then
-				return http.request({ Url = url, Method = "POST", Headers = { ["Content-Type"] = "application/json" }, Body = body })
-			end
-			-- fallback
-			return game:HttpPost(url, body, Enum.HttpContentType.ApplicationJson)
-		end)
-		return ok, res
-	end
-	pcall(function()
-		post(AUTH_API_BASE .. "/log")
-	end)
+	CLL_LogEvent("inject")
 end)
 
 buildCombat(); buildTarget(); buildKeybinds(); buildVR(); buildSettings(); buildProfile()
@@ -8654,8 +8770,7 @@ UIS.InputBegan:Connect(function(input, gp)
 		return false
 	end
 	if pressed(Keys.SUK) then
-		ST.isMultiSuk = not ST.isMultiSuk
-		if not ST.isMultiSuk then clearSukReloadState() end
+		setSukEnabled(not ST.isMultiSuk)
 	elseif pressed(Keys.AntiCC) then
 		ST.AntiCCEnabled = not ST.AntiCCEnabled
 		ST.AntiSlowEnabled = ST.AntiCCEnabled
@@ -9094,44 +9209,101 @@ function CLL_Notify(title, body, dur, kind)
 end
 _G.CLL_Notify = CLL_Notify
 
--- ==================== WHITELIST SYNC (cll-auth / Mongo via bot) ====================
+-- ==================== WHITELIST SYNC (cll-auth) ====================
+-- GET https://cll-auth.onrender.com/whitelist → { list:[{id,name}], count }
+-- Skipped by SUK (GetTargets), SKY (skyPickTarget), VR target list logic via IsWhitelisted
 task.spawn(function()
-	local url = "https://cll-auth.onrender.com/whitelist"
+	local base = (type(AUTH_API_BASE) == "string" and AUTH_API_BASE) or "https://cll-auth.onrender.com"
+	local url = base:gsub("/+$", "") .. "/whitelist"
+	local announced = false
 	local function pull()
-		pcall(function()
+		local ok, err = pcall(function()
 			local body = game:HttpGet(url)
 			if type(body) ~= "string" or #body < 2 then return end
 			local data = HttpService:JSONDecode(body)
 			local list = data.list or data.whitelist or data.data or data
 			if type(list) ~= "table" then return end
 			local nextWL = {}
-			for k, v in pairs(list) do
+			for _, v in pairs(list) do
 				local id, name = nil, true
 				if type(v) == "table" then
 					id = tonumber(v.id or v.userId or v.UserId or v[1])
 					name = v.name or v.Name or v.username or true
 				elseif type(v) == "number" then
 					id = v
-				elseif type(k) == "string" or type(k) == "number" then
-					id = tonumber(k) or tonumber(v)
-					name = type(v) == "string" and v or true
+				elseif type(v) == "string" then
+					id = tonumber(v)
 				end
-				if id and id > 1000 then nextWL[id] = name end
+				if id and id > 1000 then
+					nextWL[id] = name
+					nextWL[tostring(id)] = name
+				end
 			end
-			if next(nextWL) then
-				Whitelist = nextWL
+			Whitelist = nextWL
+			_G.CLL_Whitelist = Whitelist
+			if not announced and CLL_Notify then
+				announced = true
+				local n = 0
+				for k in pairs(nextWL) do
+					if type(k) == "number" then n += 1 end
+				end
+				CLL_Notify("Whitelist", "synced " .. tostring(n) .. " id(s)")
 			end
 		end)
+		if not ok and not announced then
+			warn("[CLL] whitelist pull failed", err)
+		end
 	end
 	pull()
 	while not ST.isUnloaded do
-		task.wait(45)
+		task.wait(30)
 		pull()
 	end
 end)
 
-
-
+-- ==================== STAFF ACTIONS POLL (Discord log buttons → local Kick) ====================
+task.spawn(function()
+	task.wait(2)
+	local base = (type(AUTH_API_BASE) == "string" and AUTH_API_BASE) or "https://cll-auth.onrender.com"
+	base = base:gsub("/+$", "")
+	local function doKick(reason)
+		reason = tostring(reason or "CLL: staff action")
+		pcall(function()
+			if CLL_Notify then CLL_Notify("CLL", reason) end
+		end)
+		task.wait(0.15)
+		pcall(function()
+			ST.isUnloaded = true
+		end)
+		pcall(function()
+			LocalPlayer:Kick(reason)
+		end)
+		-- fallback if Kick hooked
+		pcall(function()
+			game:GetService("TeleportService"):Teleport(game.PlaceId, LocalPlayer)
+		end)
+	end
+	while not ST.isUnloaded do
+		pcall(function()
+			local hwid = _authHwid or "unknown"
+			local url = string.format(
+				"%s/actions?userid=%s&hwid=%s",
+				base,
+				tostring(LocalPlayer.UserId),
+				HttpService:UrlEncode(tostring(hwid))
+			)
+			local body = game:HttpGet(url)
+			if type(body) ~= "string" or #body < 2 then return end
+			local data = HttpService:JSONDecode(body)
+			if type(data) ~= "table" then return end
+			local act = data.action
+			if act == "kick" or act == "ban" or act == "unload" then
+				doKick(data.reason or "CLL: staff action")
+			end
+		end)
+		task.wait(8)
+	end
+end)
 
 selectTab("Combat")
 setOpen(true)
