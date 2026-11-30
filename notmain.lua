@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v12.49-dn (invis void TP + disable return + full unload flags)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v12.51-dp (global bind↔toggle sync, SKY out of Combat)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -5514,7 +5514,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v12.49-dn", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v12.51-dp", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(150, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -6059,6 +6059,8 @@ function openFeatureDrawer(feat)
 end
 
 local FEAT_STATE = {
+	["SKY"] = function() return ST.SkyEnabled == true end,
+	["Local Invis"] = function() return ST.LocalInvisEnabled == true end,
 	["Walk Speed"] = function() return ST.WalkSpeedEnabled end,
 	["Jump Power"] = function() return ST.JumpPowerEnabled end,
 	["Fly"] = function() return ST.FlyEnabled end,
@@ -6140,15 +6142,22 @@ end
 
 
 
--- ==================== LOCAL INVIS (Fe-invisible seat + hard void hop) ====================
+
+-- ==================== LOCAL INVIS (void stay + FE seat) ====================
+-- Teleport body into void and KEEP it there. Seat welded at void so you can still move (humanoid).
+-- On disable → TP back to last ground CF (saved when enabling) or liveCF if you want return-to-walk-spot:
+-- we keep groundCF from enable moment for return.
 local LI = {
 	seat = nil,
-	savedCF = nil,   -- where we enabled
-	liveCF = nil,    -- last client position while invisible (return here on disable)
+	groundCF = nil,  -- where you stood when enabling (return on disable)
+	liveCF = nil,
 	on = false,
+	holdConn = nil,
 }
 
 local function LocalInvisCleanup()
+	if LI.holdConn then pcall(function() LI.holdConn:Disconnect() end) LI.holdConn = nil end
+	if LI._track then pcall(function() LI._track:Disconnect() end) LI._track = nil end
 	for _, n in ipairs({"invischair", "CLL_LocalInvisSeat", "InvisBoxMethod2"}) do
 		local s = workspace:FindFirstChild(n)
 		if s then pcall(function() s:Destroy() end) end
@@ -6166,44 +6175,26 @@ local function LI_SetTransparency(trans)
 	end
 end
 
-local function LI_TrackConn()
-	if LI._track then pcall(function() LI._track:Disconnect() end) LI._track = nil end
-	LI._track = RunService.Heartbeat:Connect(function()
-		if not ST.LocalInvisEnabled then return end
-		local _, _, root = getCharacterParts()
-		if root then
-			LI.liveCF = root.CFrame
-		elseif LI.seat and LI.seat.Parent then
-			LI.liveCF = LI.seat.CFrame
-		end
-	end)
-end
-
 local function SetLocalInvis(on)
 	on = on and true or false
 	ST.LocalInvisEnabled = on
 
 	if not on then
-		-- return to where WE stood while invisible (liveCF), not only enable spot
-		local returnCF = LI.liveCF or LI.savedCF
+		local returnCF = LI.groundCF or LI.liveCF
 		LocalInvisCleanup()
-		if LI._track then pcall(function() LI._track:Disconnect() end) LI._track = nil end
 		LI_SetTransparency(0)
-		local char, hum, root = getCharacterParts()
+		local _, _, root = getCharacterParts()
 		if root and returnCF then
 			pcall(function()
 				root.AssemblyLinearVelocity = Vector3.zero
-				root.AssemblyAngularVelocity = Vector3.zero
 				root.CFrame = returnCF
 			end)
 			task.defer(function()
 				local _, _, r = getCharacterParts()
-				if r and returnCF then
-					pcall(function() r.CFrame = returnCF end)
-				end
+				if r and returnCF then pcall(function() r.CFrame = returnCF end) end
 			end)
 		end
-		LI.savedCF = nil
+		LI.groundCF = nil
 		LI.liveCF = nil
 		LI.on = false
 		if CLL_Notify then CLL_Notify("Local Invis", "OFF") end
@@ -6225,38 +6216,32 @@ local function SetLocalInvis(on)
 
 	LocalInvisCleanup()
 	LI_SetTransparency(0.75)
-	LI.savedCF = root.CFrame
+	LI.groundCF = root.CFrame  -- return here on disable
 	LI.liveCF = root.CFrame
 
-	-- hard void hop (not a tiny +100) so server sees leave
 	local voidPos = Vector3.new(
-		root.Position.X + math.random(500, 1200) * (math.random(0, 1) == 0 and -1 or 1),
-		math.clamp(root.Position.Y + math.random(800, 2000), 500, 5000),
-		root.Position.Z + math.random(500, 1200) * (math.random(0, 1) == 0 and -1 or 1)
+		(math.random(0, 1) == 0 and -1 or 1) * math.random(3000, 8000),
+		math.random(2000, 6000),
+		(math.random(0, 1) == 0 and -1 or 1) * math.random(3000, 8000)
 	)
 
 	task.spawn(function()
 		local character = LocalPlayer.Character
-		if not character or not ST.LocalInvisEnabled then return end
-		local hrp = character:FindFirstChild("HumanoidRootPart")
-		if not hrp then return end
-		local savedpos = LI.savedCF or hrp.CFrame
+		local hrp = character and character:FindFirstChild("HumanoidRootPart")
+		if not hrp or not ST.LocalInvisEnabled then return end
 
-		-- 1) force CFrame + MoveTo into void
-		pcall(function()
-			hrp.AssemblyLinearVelocity = Vector3.zero
-			hrp.CFrame = CFrame.new(voidPos)
-			character:MoveTo(voidPos)
-		end)
-		task.wait(0.12)
-		pcall(function()
-			local r = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-			if r then
-				r.CFrame = CFrame.new(voidPos)
-				r.AssemblyLinearVelocity = Vector3.zero
-			end
-		end)
-		task.wait(0.08)
+		-- hard park in void (stay here — do NOT pull seat back to ground)
+		for _ = 1, 3 do
+			pcall(function()
+				hrp.AssemblyLinearVelocity = Vector3.zero
+				hrp.CFrame = CFrame.new(voidPos)
+				character:MoveTo(voidPos)
+			end)
+			task.wait(0.05)
+			hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+			character = LocalPlayer.Character
+			if not hrp then return end
+		end
 
 		character = LocalPlayer.Character
 		hrp = character and character:FindFirstChild("HumanoidRootPart")
@@ -6267,14 +6252,13 @@ local function SetLocalInvis(on)
 			return
 		end
 
-		-- 2) seat at void, weld torso, then pull seat to saved world CF (FE method)
 		local Seat = Instance.new("Seat")
 		Seat.Name = "invischair"
 		Seat.Anchored = false
 		Seat.CanCollide = false
 		Seat.Transparency = 1
 		Seat.Size = Vector3.new(2, 0.2, 2)
-		Seat.CFrame = hrp.CFrame
+		Seat.CFrame = CFrame.new(voidPos)
 		Seat.Parent = workspace
 		LI.seat = Seat
 
@@ -6285,8 +6269,7 @@ local function SetLocalInvis(on)
 			ST.LocalInvisEnabled = false
 			LI.on = false
 			LI_SetTransparency(0)
-			pcall(function() hrp.CFrame = savedpos end)
-			if CLL_Notify then CLL_Notify("Local Invis", "No Torso") end
+			pcall(function() hrp.CFrame = LI.groundCF end)
 			return
 		end
 
@@ -6295,12 +6278,26 @@ local function SetLocalInvis(on)
 		Weld.Part1 = torso
 		Weld.Parent = Seat
 
-		task.wait()
-		pcall(function() Seat.CFrame = savedpos end)
-		LI.liveCF = savedpos
-		LI_TrackConn()
+		-- KEEP in void — re-push if game tries to snap back to ground
+		LI.holdConn = RunService.Heartbeat:Connect(function()
+			if not ST.LocalInvisEnabled then return end
+			local ch = LocalPlayer.Character
+			local r = ch and ch:FindFirstChild("HumanoidRootPart")
+			if not r then return end
+			-- if something yanked us near ground (within 500 of enable pos), push back to void
+			if LI.groundCF and (r.Position - LI.groundCF.Position).Magnitude < 400 then
+				pcall(function()
+					r.CFrame = CFrame.new(voidPos)
+					r.AssemblyLinearVelocity = Vector3.zero
+					if LI.seat and LI.seat.Parent then
+						LI.seat.CFrame = CFrame.new(voidPos)
+					end
+				end)
+			end
+			LI.liveCF = r.CFrame
+		end)
 
-		if CLL_Notify then CLL_Notify("Local Invis", "ON") end
+		if CLL_Notify then CLL_Notify("Local Invis", "ON (void)") end
 	end)
 end
 
@@ -6476,7 +6473,7 @@ pages.Combat, "ATTACK", {
 			SetLocalInvis(v)
 		end, buildDetail = function(d)
 			local hint = new("TextLabel", {
-				Text = "FE seat+weld (Fe-invisible method). Others may see you stuck. Guns can fail while ON — server pos desync.",
+				Text = "Body goes to void and stays there. On disable you return to the place where you enabled it.",
 				Font = Enum.Font.Gotham, TextSize = 11, TextColor3 = Theme.Dim,
 				TextWrapped = true, BackgroundTransparency = 1,
 				Size = UDim2.new(1, -16, 0, 48), LayoutOrder = 1, Parent = d,
@@ -6867,7 +6864,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v12.49-dn"
+	vBuild.Text = "v12.51-dp"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
@@ -9013,17 +9010,33 @@ UIS.InputBegan:Connect(function(input, gp)
 		if bind.EnumType == Enum.UserInputType then return input.UserInputType == bind end
 		return false
 	end
-	if pressed(Keys.SUK) then
+	
+local function SyncAllToggles()
+	pcall(function()
+		if type(UI_SyncHooks) == "table" then
+			for _, fn in ipairs(UI_SyncHooks) do
+				pcall(fn)
+			end
+		end
+	end)
+end
+
+if pressed(Keys.SUK) then
 		setSukEnabled(not ST.isMultiSuk)
+		SyncAllToggles()
 	elseif pressed(Keys.AntiCC) then
 		ST.AntiCCEnabled = not ST.AntiCCEnabled
+		SyncAllToggles()
 		ST.AntiSlowEnabled = ST.AntiCCEnabled
 	elseif pressed(Keys.ESP) then
 		ESP_Config.Enabled = not ESP_Config.Enabled
+		SyncAllToggles()
 	elseif pressed(Keys.Hitbox) then
 		Hitbox_Config.Enabled = not Hitbox_Config.Enabled
+		SyncAllToggles()
 	elseif pressed(Keys.Fly) then
 		ST.FlyEnabled = not ST.FlyEnabled
+		SyncAllToggles()
 		if flyVelocity then pcall(function() flyVelocity:Destroy() end); flyVelocity = nil end
 		if flyGyro then pcall(function() flyGyro:Destroy() end); flyGyro = nil end
 		if ST.FlyEnabled then
@@ -9054,9 +9067,11 @@ UIS.InputBegan:Connect(function(input, gp)
 		if ST.HealEnabled then StartHealLoop() else StopHealLoop() end
 	elseif pressed(Keys.SilentAim) then
 		ST.SilentAimEnabled = not ST.SilentAimEnabled
+		SyncAllToggles()
 		pcall(updateFOVCircle)
 	elseif pressed(Keys.Spin) then
 		ST.SpinEnabled = not ST.SpinEnabled
+		SyncAllToggles()
 		local _, _, r = getCharacterParts()
 		if spinAngular then pcall(function() spinAngular:Destroy() end); spinAngular = nil end
 		if ST.SpinEnabled and r then
@@ -9069,12 +9084,16 @@ UIS.InputBegan:Connect(function(input, gp)
 		end
 	elseif pressed(Keys.NoRecoil) then
 		ST.NoRecoilEnabled = not ST.NoRecoilEnabled
+		SyncAllToggles()
 	elseif pressed(Keys.ChinaHat) then
 		ST.ChinaHatEnabled = not ST.ChinaHatEnabled
+		SyncAllToggles()
 	elseif pressed(Keys.Wings) then
 		ST.WingsEnabled = not ST.WingsEnabled
+		SyncAllToggles()
 	elseif pressed(Keys.AntiLag) then
 		ST.AntiLagEnabled = not ST.AntiLagEnabled
+		SyncAllToggles()
 	elseif pressed(Keys.TeleportHeal) then
 		pcall(TeleportToHeal)
 	elseif pressed(Keys.TeleportCursor) then
@@ -9091,22 +9110,15 @@ UIS.InputBegan:Connect(function(input, gp)
 	elseif pressed(Keys.Sky) then
 		local on = not ST.SkyEnabled
 		toggleSky(on)
+		ST.SkyEnabled = on and true or false
 		-- sync menu toggle like other binds
-		pcall(function()
-			if UI_SyncHooks then
-				for _, fn in ipairs(UI_SyncHooks) do pcall(fn) end
-			end
-		end)
+		SyncAllToggles()
 		if CLL_Notify then
 			CLL_Notify("SKY", on and "ON" or "OFF")
 		end
 	elseif pressed(Keys.LocalInvis) then
 		SetLocalInvis(not ST.LocalInvisEnabled)
-		pcall(function()
-			if UI_SyncHooks then
-				for _, fn in ipairs(UI_SyncHooks) do pcall(fn) end
-			end
-		end)
+		SyncAllToggles()
 	end
 end)
 
