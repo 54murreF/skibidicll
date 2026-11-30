@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v12.45-dj (Local Invis grounded + syntax fix)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v12.47-dl (SKY local clone + FE seat invis)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -939,19 +939,22 @@ function IsFriend(player)
 	local v = FriendsList[player.UserId]
 	return v ~= nil and v ~= false
 end
-function IsWhitelisted(player)
-	if not player then return false end
-	local uid = player.UserId
+function IsWhitelisted(playerOrId)
+	local uid = playerOrId
+	if typeof(playerOrId) == "Instance" then
+		if not playerOrId:IsA("Player") then return false end
+		uid = playerOrId.UserId
+	end
+	uid = tonumber(uid)
 	if not uid then return false end
-	-- table may hold int keys, string keys, or true flags
 	local w = Whitelist
+	if type(w) ~= "table" or next(w) == nil then
+		w = rawget(_G, "CLL_Whitelist")
+	end
 	if type(w) ~= "table" then return false end
 	local v = w[uid]
 	if v == nil then v = w[tostring(uid)] end
-	if v == nil then
-		local n = tonumber(uid)
-		if n then v = w[n] or w[tostring(n)] end
-	end
+	if v == nil then v = w[math.floor(uid)] end
 	return v ~= nil and v ~= false
 end
 
@@ -1799,6 +1802,12 @@ function MultiFireAt()
 	targetIndex = (targetIndex % numTargets) + 1
 	local entry = targets[targetIndex]
 	if not entry or not entry.head or not entry.head.Parent then return end
+	-- hard WL block (even if selection was stale)
+	if entry.plr and IsWhitelisted(entry.plr) then
+		SelectedTargets[entry.plr] = nil
+		_sukTargetsCache = nil
+		return
+	end
 	local head = entry.head
 	pcall(function()
 		if entry.plr and CLL_LogEvent then
@@ -2386,8 +2395,13 @@ function startSky()
 		return
 	end
 	local target = skyPickTarget()
-	if not target then
-		if CLL_Notify then CLL_Notify("SKY", "Select a target first") end
+	if not target or IsWhitelisted(target) then
+		if target and IsWhitelisted(target) then
+			SelectedTargets[target] = nil
+			if CLL_Notify then CLL_Notify("SKY", "Target is whitelisted") end
+		elseif CLL_Notify then
+			CLL_Notify("SKY", "Select a target first")
+		end
 		ST.SkyEnabled = false
 		return
 	end
@@ -2404,6 +2418,32 @@ function startSky()
 		SkySavedCamMode = LocalPlayer.CameraMode
 		local cam = workspace.CurrentCamera
 		SkySavedCamSubject = cam and cam.CameraSubject
+	end)
+
+	-- LOCAL visual clone of target in front of us (display only — damage still hits REAL head)
+	pcall(function()
+		skyDestroyClone()
+		local tChar = target.Character
+		if not tChar then return end
+		tChar.Archivable = true
+		local cl = tChar:Clone()
+		tChar.Archivable = false
+		cl.Name = "CLL_SkyClone"
+		for _, d in ipairs(cl:GetDescendants()) do
+			if d:IsA("BasePart") then
+				d.Anchored = true
+				d.CanCollide = false
+				d.CanQuery = false
+				d.CanTouch = false
+				if d.Transparency < 1 then d.Transparency = math.max(d.Transparency, 0.35) end
+			elseif d:IsA("Script") or d:IsA("LocalScript") or d:IsA("BillboardGui") or d:IsA("ForceField") then
+				d:Destroy()
+			elseif d:IsA("Humanoid") then
+				d.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+			end
+		end
+		cl.Parent = workspace
+		SkyClone = cl
 	end)
 
 	if SkyWeEnabledSuk then
@@ -2479,15 +2519,48 @@ function startSky()
 			return
 		end
 
-		-- IMPORTANT: do NOT CFrame the target locally — server still has them on the ground,
-		-- Hit.position from a local puppet = rejected (spam hits, 0 damage).
-		-- Aim + shoot the REAL head Instance / real world position.
+		-- REAL head for damage; LOCAL clone only for visual in front of us
 		local headPos = tHead.Position
+		local front = math.clamp(tonumber(ST.SkyFrontDist) or 14, 6, 40)
 		pcall(function()
+			-- keep us looking at real target direction (horizontal)
 			myRoot.CFrame = CFrame.new(myRoot.Position, Vector3.new(headPos.X, myRoot.Position.Y, headPos.Z))
 			local cam = workspace.CurrentCamera
 			if cam then
 				cam.CFrame = CFrame.lookAt(cam.CFrame.Position, headPos)
+			end
+			-- place translucent clone in front of local player (facing us)
+			if SkyClone and SkyClone.Parent then
+				local look = myRoot.CFrame.LookVector
+				local pos = myRoot.Position + look * front + Vector3.new(0, 1.5, 0)
+				local cf = CFrame.new(pos, myRoot.Position + Vector3.new(0, 1.5, 0))
+				local clRoot = SkyClone:FindFirstChild("HumanoidRootPart") or SkyClone:FindFirstChild("Head")
+				if clRoot then
+					local pivot = SkyClone:GetPivot()
+					local delta = cf * pivot:Inverse()
+					SkyClone:PivotTo(cf)
+				else
+					SkyClone:PivotTo(cf)
+				end
+			elseif not SkyClone and tChar then
+				-- recreate if lost
+				pcall(function()
+					tChar.Archivable = true
+					local cl = tChar:Clone()
+					tChar.Archivable = false
+					for _, d in ipairs(cl:GetDescendants()) do
+						if d:IsA("BasePart") then
+							d.Anchored = true
+							d.CanCollide = false
+							if d.Transparency < 1 then d.Transparency = math.max(d.Transparency, 0.35) end
+						elseif d:IsA("Script") or d:IsA("LocalScript") then
+							d:Destroy()
+						end
+					end
+					cl.Name = "CLL_SkyClone"
+					cl.Parent = workspace
+					SkyClone = cl
+				end)
 			end
 		end)
 
@@ -4365,7 +4438,7 @@ function GetClosestPlayerInFOV()
 	local fovMul = (ST.SilentAimFOV or 90) / math.max(cam.FieldOfView, 1)
 	local maxR = (cam.ViewportSize.Y / 2) * fovMul
 	for _, plr in ipairs(Players:GetPlayers()) do
-		if plr ~= LocalPlayer and plr.Character then
+		if plr ~= LocalPlayer and plr.Character and not IsWhitelisted(plr) and not (ST.SilentAimIgnoreFriends and IsFriend(plr)) then
 			local head = plr.Character:FindFirstChild("Head")
 			local hum = plr.Character:FindFirstChildOfClass("Humanoid")
 			if head and hum and hum.Health > 0 then
@@ -5491,7 +5564,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v12.45-dj", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v12.47-dl", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(150, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -6114,66 +6187,26 @@ end
 
 -- Pages
 
--- ==================== LOCAL INVIS (seat-weld, GROUNDED walk — not fly) ====================
+
+-- ==================== LOCAL INVIS (FE seat+weld — real Humanoid control, NOT fly) ====================
+-- Based on Fe-invisible-V2 seat method:
+--   save CF → MoveTo far → Seat+Weld to Torso → Seat.CFrame = saved CF
+-- Character stays the real one; Humanoid Walk/Jump work normally.
 local LI = {
 	seat = nil,
+	weld = nil,
 	conn = nil,
 	savedCF = nil,
-	farBase = Vector3.new(0, 50000, 0),
-	farPos = nil,
-	velY = 0,
-	jumpCooldown = 0,
 }
 
 local function LocalInvisCleanup()
 	if LI.conn then pcall(function() LI.conn:Disconnect() end); LI.conn = nil end
+	if LI.weld then pcall(function() LI.weld:Destroy() end); LI.weld = nil end
 	if LI.seat then pcall(function() LI.seat:Destroy() end); LI.seat = nil end
-	LI.velY = 0
-end
-
-local function LI_GetMoveVector()
-	-- Prefer real Roblox control module (same as walking character)
-	local ok, mv = pcall(function()
-		local ps = LocalPlayer:FindFirstChild("PlayerScripts")
-		local pm = ps and ps:FindFirstChild("PlayerModule")
-		if not pm then return nil end
-		local mod = require(pm)
-		if mod and mod.GetControls then
-			local c = mod:GetControls()
-			if c and c.GetMoveVector then
-				return c:GetMoveVector()
-			end
-		end
-		return nil
-	end)
-	if ok and typeof(mv) == "Vector3" and mv.Magnitude > 0 then
-		return Vector3.new(mv.X, 0, mv.Z)
+	for _, n in ipairs({"invischair", "CLL_LocalInvisSeat"}) do
+		local s = workspace:FindFirstChild(n)
+		if s then pcall(function() s:Destroy() end) end
 	end
-	-- fallback WASD relative to camera (horizontal only)
-	local cam = workspace.CurrentCamera
-	if not cam then return Vector3.zero end
-	local look = cam.CFrame.LookVector
-	local right = cam.CFrame.RightVector
-	local move = Vector3.zero
-	if UIS:IsKeyDown(Enum.KeyCode.W) then move += Vector3.new(look.X, 0, look.Z) end
-	if UIS:IsKeyDown(Enum.KeyCode.S) then move -= Vector3.new(look.X, 0, look.Z) end
-	if UIS:IsKeyDown(Enum.KeyCode.A) then move -= Vector3.new(right.X, 0, right.Z) end
-	if UIS:IsKeyDown(Enum.KeyCode.D) then move += Vector3.new(right.X, 0, right.Z) end
-	return move
-end
-
-local function LI_FloorY(pos)
-	local origin = pos + Vector3.new(0, 4, 0)
-	local params = RaycastParams.new()
-	params.FilterType = Enum.RaycastFilterType.Exclude
-	local exclude = {}
-	if LI.seat then table.insert(exclude, LI.seat) end
-	local ch = LocalPlayer.Character
-	if ch then table.insert(exclude, ch) end
-	params.FilterDescendantsInstances = exclude
-	local hit = workspace:Raycast(origin, Vector3.new(0, -80, 0), params)
-	if hit then return hit.Position.Y + 3.1, true end
-	return pos.Y, false
 end
 
 local function SetLocalInvis(on)
@@ -6182,6 +6215,7 @@ local function SetLocalInvis(on)
 		return
 	end
 	if not on and not ST.LocalInvisEnabled and not LI.seat then
+		ST.LocalInvisEnabled = false
 		return
 	end
 	ST.LocalInvisEnabled = on
@@ -6195,7 +6229,6 @@ local function SetLocalInvis(on)
 			end)
 		end
 		LI.savedCF = nil
-		LI.farPos = nil
 		if hum then pcall(function() hum.Sit = false end) end
 		if CLL_Notify then CLL_Notify("Local Invis", "OFF") end
 		return
@@ -6205,108 +6238,70 @@ local function SetLocalInvis(on)
 		if CLL_Notify then CLL_Notify("Local Invis", "No character") end
 		return
 	end
+
 	LI.savedCF = root.CFrame
-	LI.velY = 0
-	LI.farPos = LI.farBase + Vector3.new(math.random(-2000, 2000), math.random(0, 3000), math.random(-2000, 2000))
+	local far = Vector3.new(
+		root.Position.X + math.random(80, 140) * (math.random(0, 1) == 0 and -1 or 1),
+		math.max(root.Position.Y, 5) + 120,
+		root.Position.Z + math.random(80, 140) * (math.random(0, 1) == 0 and -1 or 1)
+	)
+
+	-- 1) brief MoveTo far (FE desync)
 	pcall(function()
-		root.AssemblyLinearVelocity = Vector3.zero
-		root.CFrame = CFrame.new(LI.farPos)
+		char:MoveTo(far)
 	end)
-	local seat = Instance.new("Part")
-	seat.Name = "CLL_LocalInvisProxy"
-	seat.Anchored = true
+	task.wait(0.08)
+	char, hum, root = getCharacterParts()
+	if not char or not root then
+		ST.LocalInvisEnabled = false
+		return
+	end
+
+	-- 2) unanchored Seat + weld to torso (character follows seat)
+	local seat = Instance.new("Seat")
+	seat.Name = "CLL_LocalInvisSeat"
+	seat.Anchored = false
 	seat.CanCollide = false
 	seat.Transparency = 1
-	seat.Size = Vector3.new(2, 1, 2)
-	seat.CFrame = LI.savedCF
+	seat.Size = Vector3.new(2, 0.2, 2)
+	seat.CFrame = root.CFrame
 	seat.Parent = workspace
 	LI.seat = seat
-	-- optional sit to hide default stance on real body in void
-	pcall(function() hum.Sit = true end)
 
-	LI.conn = RunService.RenderStepped:Connect(function(dt)
-		if ST.isUnloaded or not ST.LocalInvisEnabled or not LI.seat or not LI.seat.Parent then
-			return
-		end
-		dt = math.clamp(dt, 0, 0.05)
-		local cam = workspace.CurrentCamera
-		local move = LI_GetMoveVector()
-		local spd = 16
-		pcall(function()
-			local _, h = getCharacterParts()
-			if h then spd = h.WalkSpeed end
-		end)
-		if ST.WalkSpeedEnabled and ST.WalkSpeedValue then
-			spd = ST.WalkSpeedValue
-		end
-		local pos = LI.seat.Position
-		local horiz = Vector3.zero
-		if move.Magnitude > 0.05 then
-			horiz = Vector3.new(move.X, 0, move.Z).Unit * spd * dt
-		end
-		-- jump (once) + gravity — no free fly
-		LI.jumpCooldown = math.max(0, (LI.jumpCooldown or 0) - dt)
-		local floorY, onGround = LI_FloorY(pos)
-		if onGround and LI.velY <= 0 then
-			pos = Vector3.new(pos.X, floorY, pos.Z)
-			LI.velY = 0
-			if UIS:IsKeyDown(Enum.KeyCode.Space) and LI.jumpCooldown <= 0 then
-				local jp = 50
-				pcall(function()
-					local _, h = getCharacterParts()
-					if h then jp = h.JumpPower or h.JumpHeight or 50 end
-				end)
-				if ST.JumpPowerEnabled and ST.JumpPowerValue then jp = ST.JumpPowerValue end
-				-- JumpPower ~ vertical impulse scale
-				LI.velY = math.clamp(jp * 0.55, 35, 90)
-				LI.jumpCooldown = 0.25
-			end
-		else
-			LI.velY = LI.velY - 196 * dt -- gravity
-			pos = Vector3.new(pos.X, pos.Y + LI.velY * dt, pos.Z)
-			if onGround and pos.Y < floorY then
-				pos = Vector3.new(pos.X, floorY, pos.Z)
-				LI.velY = 0
-			end
-		end
-		pos = pos + horiz
-		-- re-snap XZ floor after move
-		floorY, onGround = LI_FloorY(pos)
-		if onGround and LI.velY <= 0 and pos.Y < floorY + 0.5 then
-			pos = Vector3.new(pos.X, floorY, pos.Z)
-		end
-		local look = Vector3.new(0, 0, -1)
-		if cam then
-			look = Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z)
-			if look.Magnitude < 0.05 then look = Vector3.new(0, 0, -1) else look = look.Unit end
-		end
-		LI.seat.CFrame = CFrame.new(pos, pos + look)
-		LI.savedCF = LI.seat.CFrame
-		-- keep real body parked far
+	local torso = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso") or root
+	local weld = Instance.new("Weld")
+	weld.Name = "CLL_InvisWeld"
+	weld.Part0 = seat
+	weld.Part1 = torso
+	weld.C0 = CFrame.new()
+	weld.C1 = CFrame.new()
+	weld.Parent = seat
+	LI.weld = weld
+
+	task.wait()
+	-- 3) bring seat (and welded body) back to saved world CF
+	pcall(function()
+		seat.CFrame = LI.savedCF
+		root.AssemblyLinearVelocity = Vector3.zero
+	end)
+
+	-- keep seat from falling through / drifting; still allow humanoid force to move via weld
+	LI.conn = RunService.Heartbeat:Connect(function()
+		if not ST.LocalInvisEnabled or not LI.seat or not LI.seat.Parent then return end
 		local _, _, r = getCharacterParts()
-		if r and LI.farPos and (r.Position - LI.farPos).Magnitude > 40 then
-			pcall(function()
-				r.AssemblyLinearVelocity = Vector3.zero
-				r.CFrame = CFrame.new(LI.farPos)
-			end)
-		end
+		if not r then return end
+		-- lightly anchor-sim: match seat to root so normal walk drives both
+		pcall(function()
+			if LI.seat and r then
+				LI.seat.AssemblyLinearVelocity = r.AssemblyLinearVelocity
+				LI.seat.AssemblyAngularVelocity = Vector3.zero
+				LI.savedCF = r.CFrame
+			end
+		end)
 	end)
-	if CLL_Notify then CLL_Notify("Local Invis", "ON") end
-end
 
-pcall(function()
-	LocalPlayer.CharacterAdded:Connect(function()
-		if ST.LocalInvisEnabled then
-			task.defer(function()
-				LocalInvisCleanup()
-				task.wait(0.4)
-				if ST.LocalInvisEnabled and not ST.isUnloaded then
-					SetLocalInvis(true)
-				end
-			end)
-		end
-	end)
-end)
+	if CLL_Notify then CLL_Notify("Local Invis", "ON (seat weld)") end
+end
 
 function buildCombat()
 	buildFeaturePage(
@@ -6480,7 +6475,7 @@ pages.Combat, "ATTACK", {
 			SetLocalInvis(v)
 		end, buildDetail = function(d)
 			local hint = new("TextLabel", {
-				Text = "Local invis (FE): real body far away. You walk/jump on ground only — no fly. Same move keys as normal.",
+				Text = "FE seat+weld invis (like Fe-invisible-V2): real character, normal walk/jump. No custom fly.",
 				Font = Enum.Font.Gotham, TextSize = 11, TextColor3 = Theme.Dim,
 				TextWrapped = true, BackgroundTransparency = 1,
 				Size = UDim2.new(1, -16, 0, 48), LayoutOrder = 1, Parent = d,
@@ -6871,7 +6866,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v12.45-dj"
+	vBuild.Text = "v12.47-dl"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
@@ -7184,6 +7179,12 @@ function buildSettings()
 		ST.isUnloaded = true
 		pcall(function() if SetLocalInvis then SetLocalInvis(false) end end)
 		pcall(function() if LocalInvisCleanup then LocalInvisCleanup() end end)
+		pcall(function()
+			rawset(_G, "CLL_LOADED", nil)
+			rawset(_G, "CLL_RUNNING", nil)
+			rawset(_G, "CLL_FROM_LOADER", nil)
+			rawset(_G, "CLL_SPEC_LOADER_RAN", nil)
+		end)
 		pcall(function() local s = game:GetService("SoundService"):FindFirstChild("CLL_MenuMusic"); if s then s:Stop(); s:Destroy() end end)
 		-- kill every feature flag
 		for k, v in pairs(ST) do
@@ -7798,7 +7799,7 @@ function applyConfig(data)
 					id = v
 					name = true
 				end
-				if id and id > 1000 then -- ignore bogus 1,2 from bad array loads
+				if id and id > 0 then -- ignore bogus 1,2 from bad array loads
 					FriendsList[id] = name or true
 				end
 			end
@@ -9477,6 +9478,23 @@ task.spawn(function()
 			end
 			Whitelist = nextWL
 			_G.CLL_Whitelist = Whitelist
+			_sukTargetsCache = nil
+			_sukTargetsAt = 0
+			pcall(PurgeWhitelistedFromSelection)
+			pcall(function()
+				for plr, on in pairs(SelectedTargets) do
+					if on and typeof(plr) == "Instance" and plr:IsA("Player") and IsWhitelisted(plr) then
+						SelectedTargets[plr] = nil
+					end
+				end
+				if type(VRSelectedTargets) == "table" then
+					for plr, on in pairs(VRSelectedTargets) do
+						if on and typeof(plr) == "Instance" and plr:IsA("Player") and IsWhitelisted(plr) then
+							VRSelectedTargets[plr] = nil
+						end
+					end
+				end
+			end)
 			if not announced and CLL_Notify then
 				announced = true
 				local n = 0
