@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v12.42-dg (staff kick via Discord log buttons)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v12.45-dj (Local Invis grounded walk, no fly)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -205,6 +205,7 @@ local ST = {
 	SkyFrontDist = 14,
 	SkyAutoSuk = false, -- SKY is PTP, not SUK
 	SkyFireDelay = 0.08,
+	LocalInvisEnabled = false,
 
 	NoSpreadEnabled = false,
 	HitSoundEnabled = false,
@@ -333,6 +334,7 @@ local Keys = {
 	ReloadSpas = Enum.KeyCode.Unknown, TeleportCursor = Enum.KeyCode.Unknown,
 	MenuMusic = Enum.KeyCode.Unknown,
 	Sky = Enum.KeyCode.Unknown,
+	LocalInvis = Enum.KeyCode.Unknown,
 }
 
 
@@ -940,9 +942,25 @@ end
 function IsWhitelisted(player)
 	if not player then return false end
 	local uid = player.UserId
-	if Whitelist[uid] ~= nil and Whitelist[uid] ~= false then return true end
-	if Whitelist[tostring(uid)] ~= nil and Whitelist[tostring(uid)] ~= false then return true end
-	return false
+	if not uid then return false end
+	-- table may hold int keys, string keys, or true flags
+	local w = Whitelist
+	if type(w) ~= "table" then return false end
+	local v = w[uid]
+	if v == nil then v = w[tostring(uid)] end
+	if v == nil then
+		local n = tonumber(uid)
+		if n then v = w[n] or w[tostring(n)] end
+	end
+	return v ~= nil and v ~= false
+end
+
+local function PurgeWhitelistedFromSelection()
+	for plr, on in pairs(SelectedTargets) do
+		if on and IsWhitelisted(plr) then
+			SelectedTargets[plr] = nil
+		end
+	end
 end
 function IsProtected(player)
 	return IsFriend(player) or IsWhitelisted(player)
@@ -1691,6 +1709,7 @@ end
 
 function MultiFireAt()
 	if ST.reloadInProgress or ST._reloadRunning then return end
+	pcall(PurgeWhitelistedFromSelection)
 	if not FireRemote or not FireRemote.Parent then
 		pcall(function()
 			local r = ReplicatedStorage:FindFirstChild("Remotes")
@@ -2159,6 +2178,7 @@ end
 
 local function skyPickTarget()
 	-- ONLY from SelectedTargets, never WL
+	PurgeWhitelistedFromSelection()
 	local first = nil
 	for plr, on in pairs(SelectedTargets) do
 		if on and plr and plr.Parent and plr ~= LocalPlayer and not IsWhitelisted(plr) then
@@ -5471,7 +5491,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v12.42-dg", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v12.45-dj", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(150, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -6042,6 +6062,7 @@ local FEAT_STATE = {
 	["Hitbox Expander"] = function() return Hitbox_Config.Enabled end,
 	["No Recoil"] = function() return ST.NoRecoilEnabled end,
 	["No Spread (Spas/Remington)"] = function() return ST.NoSpreadEnabled end,
+	["Local Invis"] = function() return ST.LocalInvisEnabled end,
 	["Custom Kill Sound"] = function() return ST.CustomKillSoundEnabled end,
 	["Hit Sound"] = function() return ST.HitSoundEnabled end,
 	["Custom Gun Sounds"] = function() return ST.CustomGunSoundsEnabled end,
@@ -6093,7 +6114,189 @@ end
 
 -- Pages
 function buildCombat()
-	buildFeaturePage(pages.Combat, "ATTACK", {
+	buildFeaturePage(
+
+-- ==================== LOCAL INVIS (seat-weld, GROUNDED walk — not fly) ====================
+local LI = {
+	seat = nil,
+	conn = nil,
+	savedCF = nil,
+	farBase = Vector3.new(0, 50000, 0),
+	farPos = nil,
+	velY = 0,
+	jumpCooldown = 0,
+}
+
+local function LocalInvisCleanup()
+	if LI.conn then pcall(function() LI.conn:Disconnect() end); LI.conn = nil end
+	if LI.seat then pcall(function() LI.seat:Destroy() end); LI.seat = nil end
+	LI.velY = 0
+end
+
+local function LI_GetMoveVector()
+	-- Prefer real Roblox control module (same as walking character)
+	local ok, mv = pcall(function()
+		local ps = LocalPlayer:FindFirstChild("PlayerScripts")
+		local pm = ps and ps:FindFirstChild("PlayerModule")
+		if not pm then return nil end
+		local mod = require(pm)
+		if mod and mod.GetControls then
+			local c = mod:GetControls()
+			if c and c.GetMoveVector then
+				return c:GetMoveVector()
+			end
+		end
+		return nil
+	end)
+	if ok and typeof(mv) == "Vector3" and mv.Magnitude > 0 then
+		return Vector3.new(mv.X, 0, mv.Z)
+	end
+	-- fallback WASD relative to camera (horizontal only)
+	local cam = workspace.CurrentCamera
+	if not cam then return Vector3.zero end
+	local look = cam.CFrame.LookVector
+	local right = cam.CFrame.RightVector
+	local move = Vector3.zero
+	if UIS:IsKeyDown(Enum.KeyCode.W) then move += Vector3.new(look.X, 0, look.Z) end
+	if UIS:IsKeyDown(Enum.KeyCode.S) then move -= Vector3.new(look.X, 0, look.Z) end
+	if UIS:IsKeyDown(Enum.KeyCode.A) then move -= Vector3.new(right.X, 0, right.Z) end
+	if UIS:IsKeyDown(Enum.KeyCode.D) then move += Vector3.new(right.X, 0, right.Z) end
+	return move
+end
+
+local function LI_FloorY(pos)
+	local origin = pos + Vector3.new(0, 4, 0)
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	local exclude = {}
+	if LI.seat then table.insert(exclude, LI.seat) end
+	local ch = LocalPlayer.Character
+	if ch then table.insert(exclude, ch) end
+	params.FilterDescendantsInstances = exclude
+	local hit = workspace:Raycast(origin, Vector3.new(0, -80, 0), params)
+	if hit then return hit.Position.Y + 3.1, true end
+	return pos.Y, false
+end
+
+local function SetLocalInvis(on)
+	on = on and true or false
+	if on and ST.LocalInvisEnabled and LI.seat and LI.seat.Parent then
+		return
+	end
+	if not on and not ST.LocalInvisEnabled and not LI.seat then
+		return
+	end
+	ST.LocalInvisEnabled = on
+	LocalInvisCleanup()
+	local char, hum, root = getCharacterParts()
+	if not on then
+		if root and LI.savedCF then
+			pcall(function()
+				root.AssemblyLinearVelocity = Vector3.zero
+				root.CFrame = LI.savedCF
+			end)
+		end
+		LI.savedCF = nil
+		LI.farPos = nil
+		if hum then pcall(function() hum.Sit = false end) end
+		if CLL_Notify then CLL_Notify("Local Invis", "OFF") end
+		return
+	end
+	if not char or not hum or not root then
+		ST.LocalInvisEnabled = false
+		if CLL_Notify then CLL_Notify("Local Invis", "No character") end
+		return
+	end
+	LI.savedCF = root.CFrame
+	LI.velY = 0
+	LI.farPos = LI.farBase + Vector3.new(math.random(-2000, 2000), math.random(0, 3000), math.random(-2000, 2000))
+	pcall(function()
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.CFrame = CFrame.new(LI.farPos)
+	end)
+	local seat = Instance.new("Part")
+	seat.Name = "CLL_LocalInvisProxy"
+	seat.Anchored = true
+	seat.CanCollide = false
+	seat.Transparency = 1
+	seat.Size = Vector3.new(2, 1, 2)
+	seat.CFrame = LI.savedCF
+	seat.Parent = workspace
+	LI.seat = seat
+	-- optional sit to hide default stance on real body in void
+	pcall(function() hum.Sit = true end)
+
+	LI.conn = RunService.RenderStepped:Connect(function(dt)
+		if ST.isUnloaded or not ST.LocalInvisEnabled or not LI.seat or not LI.seat.Parent then
+			return
+		end
+		dt = math.clamp(dt, 0, 0.05)
+		local cam = workspace.CurrentCamera
+		local move = LI_GetMoveVector()
+		local spd = 16
+		pcall(function()
+			local _, h = getCharacterParts()
+			if h then spd = h.WalkSpeed end
+		end)
+		if ST.WalkSpeedEnabled and ST.WalkSpeedValue then
+			spd = ST.WalkSpeedValue
+		end
+		local pos = LI.seat.Position
+		local horiz = Vector3.zero
+		if move.Magnitude > 0.05 then
+			horiz = Vector3.new(move.X, 0, move.Z).Unit * spd * dt
+		end
+		-- jump (once) + gravity — no free fly
+		LI.jumpCooldown = math.max(0, (LI.jumpCooldown or 0) - dt)
+		local floorY, onGround = LI_FloorY(pos)
+		if onGround and LI.velY <= 0 then
+			pos = Vector3.new(pos.X, floorY, pos.Z)
+			LI.velY = 0
+			if UIS:IsKeyDown(Enum.KeyCode.Space) and LI.jumpCooldown <= 0 then
+				local jp = 50
+				pcall(function()
+					local _, h = getCharacterParts()
+					if h then jp = h.JumpPower or h.JumpHeight or 50 end
+				end)
+				if ST.JumpPowerEnabled and ST.JumpPowerValue then jp = ST.JumpPowerValue end
+				-- JumpPower ~ vertical impulse scale
+				LI.velY = math.clamp(jp * 0.55, 35, 90)
+				LI.jumpCooldown = 0.25
+			end
+		else
+			LI.velY = LI.velY - 196 * dt -- gravity
+			pos = Vector3.new(pos.X, pos.Y + LI.velY * dt, pos.Z)
+			if onGround and pos.Y < floorY then
+				pos = Vector3.new(pos.X, floorY, pos.Z)
+				LI.velY = 0
+			end
+		end
+		pos = pos + horiz
+		-- re-snap XZ floor after move
+		floorY, onGround = LI_FloorY(pos)
+		if onGround and LI.velY <= 0 and pos.Y < floorY + 0.5 then
+			pos = Vector3.new(pos.X, floorY, pos.Z)
+		end
+		local look = Vector3.new(0, 0, -1)
+		if cam then
+			look = Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z)
+			if look.Magnitude < 0.05 then look = Vector3.new(0, 0, -1) else look = look.Unit end
+		end
+		LI.seat.CFrame = CFrame.new(pos, pos + look)
+		LI.savedCF = LI.seat.CFrame
+		-- keep real body parked far
+		local _, _, r = getCharacterParts()
+		if r and LI.farPos and (r.Position - LI.farPos).Magnitude > 40 then
+			pcall(function()
+				r.AssemblyLinearVelocity = Vector3.zero
+				r.CFrame = CFrame.new(LI.farPos)
+			end)
+		end
+	end)
+	if CLL_Notify then CLL_Notify("Local Invis", "ON") end
+end
+
+pages.Combat, "ATTACK", {
 		{ name = "Silent Aim", nameKey = "t_silent", descKey = "d_silent", initial = false, getState = function() return ST.SilentAimEnabled end, onToggle = function(v) ST.SilentAimEnabled = v; updateFOVCircle() end, buildDetail = function(d)
 			detailSlider(d, 1, "FOV", 10, 360, ST.SilentAimFOV or 90, 1, function(v) ST.SilentAimFOV = v; updateFOVCircle() end)
 			detailToggle(d, 2, "Show FOV circle", ST.SilentAimShowFOV ~= false, function(v) ST.SilentAimShowFOV = v; updateFOVCircle() end)
@@ -6258,7 +6461,17 @@ function buildCombat()
 		end },
 		{ name = "No Recoil", initial = false, getState = function() return ST.NoRecoilEnabled end, onToggle = function(v) ST.NoRecoilEnabled = v end, buildDetail = nil },
 		{ name = "Firerate", initial = false, onToggle = function(v) end, buildDetail = function(d) detailSlider(d, 1, "RPS (1-30)", 1, 30, ST.SUK_FIRERATE_RPS, 1, function(v) ST.SUK_FIRERATE_RPS = v end); detailSlider(d, 2, "Fire Delay", 0.01, 0.5, ST.SUK_FireDelay, 0.01, function(v) ST.SUK_FireDelay = v end) end },
-		{ name = "No Spread (Spas/Remington)", initial = false, getState = function() return ST.NoSpreadEnabled end, onToggle = function(v) ST.NoSpreadEnabled = v end, buildDetail = nil },		
+		{ name = "No Spread (Spas/Remington)", initial = false, getState = function() return ST.NoSpreadEnabled end, onToggle = function(v) ST.NoSpreadEnabled = v end, buildDetail = nil },
+		{ name = "Local Invis", initial = false, getState = function() return ST.LocalInvisEnabled end, onToggle = function(v)
+			SetLocalInvis(v)
+		end, buildDetail = function(d)
+			local hint = new("TextLabel", {
+				Text = "Local invis (FE): real body far away. You walk/jump on ground only — no fly. Same move keys as normal.",
+				Font = Enum.Font.Gotham, TextSize = 11, TextColor3 = Theme.Dim,
+				TextWrapped = true, BackgroundTransparency = 1,
+				Size = UDim2.new(1, -16, 0, 48), LayoutOrder = 1, Parent = d,
+			})
+		end },
 	})
 end
 
@@ -6384,7 +6597,7 @@ function buildKeybinds()
 		{ "ESP", "ESP" }, { "Hitbox", "Hitbox" }, { "Fly", "Fly" }, { "Walk Speed", "WalkSpeed" }, { "Jump Power", "JumpPower" },
 		{ "Heal", "Heal" }, { "Silent Aim", "SilentAim" }, { "China Hat", "ChinaHat" }, { "Wings", "Wings" }, { "Anti-Lag", "AntiLag" }, { "Spin", "Spin" },
         { "Teleport Heal", "TeleportHeal" }, { "Teleport Cursor", "TeleportCursor" }, { "Combo", "Combo" }, { "Reload Spas", "ReloadSpas" },
-		{ "???", "MenuMusic" }, { "SKY", "Sky" },
+		{ "???", "MenuMusic" }, { "SKY", "Sky" }, { "Local Invis", "LocalInvis" },
 	}
 	for i, item in ipairs(bindRows) do
 		local title, keyName = item[1], item[2]
@@ -6644,7 +6857,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v12.42-dg"
+	vBuild.Text = "v12.45-dj"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
@@ -6955,6 +7168,8 @@ function buildSettings()
 	leftScroll.CanvasSize = UDim2.fromOffset(0, math.max(y + 40, 900))
 	unhookBtn.MouseButton1Click:Connect(function()
 		ST.isUnloaded = true
+		pcall(function() if SetLocalInvis then SetLocalInvis(false) end end)
+		pcall(function() if LocalInvisCleanup then LocalInvisCleanup() end end)
 		pcall(function() local s = game:GetService("SoundService"):FindFirstChild("CLL_MenuMusic"); if s then s:Stop(); s:Destroy() end end)
 		-- kill every feature flag
 		for k, v in pairs(ST) do
@@ -7402,7 +7617,7 @@ function applyConfig(data)
 				SkyEnabled = true, HealEnabled = true,
 				FlyEnabled = true, NoClipEnabled = true, isMultiSuk = true,
 				_spasPickupBusy = true, _reloadStartedAt = true,
-				LocalInvisEnabled = true, -- removed feature
+				-- LocalInvisEnabled allowed in config
 			}
 			for k, v in pairs(data.st) do
 				if skipKeys[k] then
@@ -8856,6 +9071,13 @@ UIS.InputBegan:Connect(function(input, gp)
 		if CLL_Notify then
 			CLL_Notify("SKY", on and "ON" or "OFF")
 		end
+	elseif pressed(Keys.LocalInvis) then
+		SetLocalInvis(not ST.LocalInvisEnabled)
+		pcall(function()
+			if UI_SyncHooks then
+				for _, fn in ipairs(UI_SyncHooks) do pcall(fn) end
+			end
+		end)
 	end
 end)
 
@@ -9256,8 +9478,9 @@ task.spawn(function()
 	end
 	pull()
 	while not ST.isUnloaded do
-		task.wait(30)
+		task.wait(12)
 		pull()
+		pcall(PurgeWhitelistedFromSelection)
 	end
 end)
 
