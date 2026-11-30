@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v12.47-dl (SKY local clone + FE seat invis)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v12.48-dm (SKY real-player pin + FE seat invis exact)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -2420,31 +2420,6 @@ function startSky()
 		SkySavedCamSubject = cam and cam.CameraSubject
 	end)
 
-	-- LOCAL visual clone of target in front of us (display only — damage still hits REAL head)
-	pcall(function()
-		skyDestroyClone()
-		local tChar = target.Character
-		if not tChar then return end
-		tChar.Archivable = true
-		local cl = tChar:Clone()
-		tChar.Archivable = false
-		cl.Name = "CLL_SkyClone"
-		for _, d in ipairs(cl:GetDescendants()) do
-			if d:IsA("BasePart") then
-				d.Anchored = true
-				d.CanCollide = false
-				d.CanQuery = false
-				d.CanTouch = false
-				if d.Transparency < 1 then d.Transparency = math.max(d.Transparency, 0.35) end
-			elseif d:IsA("Script") or d:IsA("LocalScript") or d:IsA("BillboardGui") or d:IsA("ForceField") then
-				d:Destroy()
-			elseif d:IsA("Humanoid") then
-				d.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
-			end
-		end
-		cl.Parent = workspace
-		SkyClone = cl
-	end)
 
 	if SkyWeEnabledSuk then
 		ST.isMultiSuk = false
@@ -2519,48 +2494,23 @@ function startSky()
 			return
 		end
 
-		-- REAL head for damage; LOCAL clone only for visual in front of us
+		-- Pin REAL target in front of us (local CFrame — not a clone)
 		local headPos = tHead.Position
 		local front = math.clamp(tonumber(ST.SkyFrontDist) or 14, 6, 40)
+		local pinPos = myRoot.Position + myRoot.CFrame.LookVector * front + Vector3.new(0, 1.5, 0)
 		pcall(function()
-			-- keep us looking at real target direction (horizontal)
-			myRoot.CFrame = CFrame.new(myRoot.Position, Vector3.new(headPos.X, myRoot.Position.Y, headPos.Z))
+			-- face us
+			if tRoot then
+				tRoot.CFrame = CFrame.new(pinPos, myRoot.Position + Vector3.new(0, 1.5, 0))
+			elseif tHead then
+				tHead.CFrame = CFrame.new(pinPos, myRoot.Position)
+			end
+			-- after local pin, head.Position is at pin — aim/shoot that (server may still accept Hit part)
+			headPos = tHead.Position
+			myRoot.CFrame = CFrame.new(myRoot.Position, Vector3.new(pinPos.X, myRoot.Position.Y, pinPos.Z))
 			local cam = workspace.CurrentCamera
 			if cam then
-				cam.CFrame = CFrame.lookAt(cam.CFrame.Position, headPos)
-			end
-			-- place translucent clone in front of local player (facing us)
-			if SkyClone and SkyClone.Parent then
-				local look = myRoot.CFrame.LookVector
-				local pos = myRoot.Position + look * front + Vector3.new(0, 1.5, 0)
-				local cf = CFrame.new(pos, myRoot.Position + Vector3.new(0, 1.5, 0))
-				local clRoot = SkyClone:FindFirstChild("HumanoidRootPart") or SkyClone:FindFirstChild("Head")
-				if clRoot then
-					local pivot = SkyClone:GetPivot()
-					local delta = cf * pivot:Inverse()
-					SkyClone:PivotTo(cf)
-				else
-					SkyClone:PivotTo(cf)
-				end
-			elseif not SkyClone and tChar then
-				-- recreate if lost
-				pcall(function()
-					tChar.Archivable = true
-					local cl = tChar:Clone()
-					tChar.Archivable = false
-					for _, d in ipairs(cl:GetDescendants()) do
-						if d:IsA("BasePart") then
-							d.Anchored = true
-							d.CanCollide = false
-							if d.Transparency < 1 then d.Transparency = math.max(d.Transparency, 0.35) end
-						elseif d:IsA("Script") or d:IsA("LocalScript") then
-							d:Destroy()
-						end
-					end
-					cl.Name = "CLL_SkyClone"
-					cl.Parent = workspace
-					SkyClone = cl
-				end)
+				cam.CFrame = CFrame.lookAt(cam.CFrame.Position, pinPos)
 			end
 		end)
 
@@ -5564,7 +5514,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v12.47-dl", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v12.48-dm", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(150, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -6188,40 +6138,49 @@ end
 -- Pages
 
 
--- ==================== LOCAL INVIS (FE seat+weld — real Humanoid control, NOT fly) ====================
--- Based on Fe-invisible-V2 seat method:
---   save CF → MoveTo far → Seat+Weld to Torso → Seat.CFrame = saved CF
--- Character stays the real one; Humanoid Walk/Jump work normally.
+
+-- ==================== LOCAL INVIS (exact Fe-invisible-V2 seat method) ====================
+-- savedpos → MoveTo(far) → Seat+Weld(Torso) → Seat.CFrame = savedpos
+-- Character stays controllable via normal Humanoid.
+-- NOTE: FE desync = others may see you lag/stuck; gun remotes use SERVER position,
+-- so shooting while invisible can miss / fail reload. Expected for this method.
 local LI = {
 	seat = nil,
-	weld = nil,
-	conn = nil,
 	savedCF = nil,
+	on = false,
 }
 
 local function LocalInvisCleanup()
-	if LI.conn then pcall(function() LI.conn:Disconnect() end); LI.conn = nil end
-	if LI.weld then pcall(function() LI.weld:Destroy() end); LI.weld = nil end
-	if LI.seat then pcall(function() LI.seat:Destroy() end); LI.seat = nil end
-	for _, n in ipairs({"invischair", "CLL_LocalInvisSeat"}) do
+	for _, n in ipairs({"invischair", "CLL_LocalInvisSeat", "InvisBoxMethod2"}) do
 		local s = workspace:FindFirstChild(n)
 		if s then pcall(function() s:Destroy() end) end
+	end
+	LI.seat = nil
+end
+
+local function LI_SetTransparency(trans)
+	local char = LocalPlayer.Character
+	if not char then return end
+	for _, part in pairs(char:GetDescendants()) do
+		if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
+			pcall(function() part.Transparency = trans end)
+		end
 	end
 end
 
 local function SetLocalInvis(on)
 	on = on and true or false
-	if on and ST.LocalInvisEnabled and LI.seat and LI.seat.Parent then
-		return
-	end
-	if not on and not ST.LocalInvisEnabled and not LI.seat then
-		ST.LocalInvisEnabled = false
-		return
+	if on == LI.on and on == ST.LocalInvisEnabled then
+		if on and LI.seat and LI.seat.Parent then return end
+		if not on and not LI.seat then ST.LocalInvisEnabled = false; return end
 	end
 	ST.LocalInvisEnabled = on
-	LocalInvisCleanup()
-	local char, hum, root = getCharacterParts()
+	LI.on = on
+
 	if not on then
+		LI_SetTransparency(0)
+		LocalInvisCleanup()
+		local char, hum, root = getCharacterParts()
 		if root and LI.savedCF then
 			pcall(function()
 				root.AssemblyLinearVelocity = Vector3.zero
@@ -6229,78 +6188,89 @@ local function SetLocalInvis(on)
 			end)
 		end
 		LI.savedCF = nil
-		if hum then pcall(function() hum.Sit = false end) end
 		if CLL_Notify then CLL_Notify("Local Invis", "OFF") end
 		return
 	end
-	if not char or not hum or not root then
+
+	local char, hum, root = getCharacterParts()
+	if not char or not root then
 		ST.LocalInvisEnabled = false
+		LI.on = false
 		if CLL_Notify then CLL_Notify("Local Invis", "No character") end
 		return
 	end
 
+	LocalInvisCleanup()
+	LI_SetTransparency(0.75)
 	LI.savedCF = root.CFrame
-	local far = Vector3.new(
-		root.Position.X + math.random(80, 140) * (math.random(0, 1) == 0 and -1 or 1),
-		math.max(root.Position.Y, 5) + 120,
-		root.Position.Z + math.random(80, 140) * (math.random(0, 1) == 0 and -1 or 1)
-	)
 
-	-- 1) brief MoveTo far (FE desync)
-	pcall(function()
-		char:MoveTo(far)
+	-- dynamic "seat island" near player (NOT hardcoded map coords from other games)
+	local seatTeleportPosition = root.Position + Vector3.new(0, 100, 0)
+
+	task.spawn(function()
+		local character = LocalPlayer.Character
+		if not character then return end
+		local humanoidRootPart = character:FindFirstChild("HumanoidRootPart")
+		if not humanoidRootPart then return end
+		local savedpos = LI.savedCF or humanoidRootPart.CFrame
+
+		pcall(function() character:MoveTo(seatTeleportPosition) end)
+		task.wait(0.08)
+
+		character = LocalPlayer.Character
+		humanoidRootPart = character and character:FindFirstChild("HumanoidRootPart")
+		if not humanoidRootPart then
+			ST.LocalInvisEnabled = false
+			LI.on = false
+			LI_SetTransparency(0)
+			return
+		end
+		-- void safety
+		if humanoidRootPart.Position.Y < -50 then
+			pcall(function() character:MoveTo(savedpos.Position) end)
+			ST.LocalInvisEnabled = false
+			LI.on = false
+			LI_SetTransparency(0)
+			if CLL_Notify then CLL_Notify("Local Invis", "Failed (void)") end
+			return
+		end
+
+		local Seat = Instance.new("Seat")
+		Seat.Name = "invischair"
+		Seat.Anchored = false
+		Seat.CanCollide = false
+		Seat.Transparency = 1
+		Seat.Size = Vector3.new(2, 0.2, 2)
+		Seat.Position = seatTeleportPosition
+		Seat.Parent = workspace
+		LI.seat = Seat
+
+		local torso = character:FindFirstChild("Torso") or character:FindFirstChild("UpperTorso")
+		if not torso then
+			Seat:Destroy()
+			LI.seat = nil
+			ST.LocalInvisEnabled = false
+			LI.on = false
+			LI_SetTransparency(0)
+			if CLL_Notify then CLL_Notify("Local Invis", "No Torso") end
+			return
+		end
+
+		local Weld = Instance.new("Weld")
+		Weld.Part0 = Seat
+		Weld.Part1 = torso
+		Weld.Parent = Seat
+
+		task.wait()
+		pcall(function() Seat.CFrame = savedpos end)
+
+		if not ST.LocalInvisEnabled then
+			LocalInvisCleanup()
+			LI_SetTransparency(0)
+			return
+		end
+		if CLL_Notify then CLL_Notify("Local Invis", "ON") end
 	end)
-	task.wait(0.08)
-	char, hum, root = getCharacterParts()
-	if not char or not root then
-		ST.LocalInvisEnabled = false
-		return
-	end
-
-	-- 2) unanchored Seat + weld to torso (character follows seat)
-	local seat = Instance.new("Seat")
-	seat.Name = "CLL_LocalInvisSeat"
-	seat.Anchored = false
-	seat.CanCollide = false
-	seat.Transparency = 1
-	seat.Size = Vector3.new(2, 0.2, 2)
-	seat.CFrame = root.CFrame
-	seat.Parent = workspace
-	LI.seat = seat
-
-	local torso = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso") or root
-	local weld = Instance.new("Weld")
-	weld.Name = "CLL_InvisWeld"
-	weld.Part0 = seat
-	weld.Part1 = torso
-	weld.C0 = CFrame.new()
-	weld.C1 = CFrame.new()
-	weld.Parent = seat
-	LI.weld = weld
-
-	task.wait()
-	-- 3) bring seat (and welded body) back to saved world CF
-	pcall(function()
-		seat.CFrame = LI.savedCF
-		root.AssemblyLinearVelocity = Vector3.zero
-	end)
-
-	-- keep seat from falling through / drifting; still allow humanoid force to move via weld
-	LI.conn = RunService.Heartbeat:Connect(function()
-		if not ST.LocalInvisEnabled or not LI.seat or not LI.seat.Parent then return end
-		local _, _, r = getCharacterParts()
-		if not r then return end
-		-- lightly anchor-sim: match seat to root so normal walk drives both
-		pcall(function()
-			if LI.seat and r then
-				LI.seat.AssemblyLinearVelocity = r.AssemblyLinearVelocity
-				LI.seat.AssemblyAngularVelocity = Vector3.zero
-				LI.savedCF = r.CFrame
-			end
-		end)
-	end)
-
-	if CLL_Notify then CLL_Notify("Local Invis", "ON (seat weld)") end
 end
 
 function buildCombat()
@@ -6475,7 +6445,7 @@ pages.Combat, "ATTACK", {
 			SetLocalInvis(v)
 		end, buildDetail = function(d)
 			local hint = new("TextLabel", {
-				Text = "FE seat+weld invis (like Fe-invisible-V2): real character, normal walk/jump. No custom fly.",
+				Text = "FE seat+weld (Fe-invisible method). Others may see you stuck. Guns can fail while ON — server pos desync.",
 				Font = Enum.Font.Gotham, TextSize = 11, TextColor3 = Theme.Dim,
 				TextWrapped = true, BackgroundTransparency = 1,
 				Size = UDim2.new(1, -16, 0, 48), LayoutOrder = 1, Parent = d,
@@ -6866,7 +6836,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v12.47-dl"
+	vBuild.Text = "v12.48-dm"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
