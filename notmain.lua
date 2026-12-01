@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v12.55-dt (local gun/hit sounds↔toggle sync, SKY out of Combat)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v12.58-dw (local gun/hit sounds↔toggle sync, SKY out of Combat)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -309,23 +309,41 @@ local function playLocalSound(soundId, volume, name)
 	soundId = normalizeSoundId(soundId)
 	if not soundId then return end
 	volume = tonumber(volume) or 0.9
-	pcall(function()
-		local parent = workspace.CurrentCamera or LocalPlayer:FindFirstChild("PlayerGui") or LocalPlayer
-		local s = Instance.new("Sound")
-		s.Name = name or "CLL_LocalSound"
-		s.SoundId = soundId
-		s.Volume = math.clamp(volume, 0, 2)
-		s.PlayOnRemove = false
-		s.Parent = parent
-		-- some executors need :Play after short delay for http assets
-		task.defer(function()
-			pcall(function() s:Play() end)
-		end)
-		s.Ended:Connect(function()
-			pcall(function() s:Destroy() end)
-		end)
-		task.delay(12, function()
-			if s and s.Parent then pcall(function() s:Destroy() end) end
+	task.spawn(function()
+		local ok, err = pcall(function()
+			local parents = {}
+			pcall(function() table.insert(parents, game:GetService("SoundService")) end)
+			pcall(function() table.insert(parents, workspace.CurrentCamera) end)
+			pcall(function()
+				local r = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+				if r then table.insert(parents, r) end
+			end)
+			pcall(function() table.insert(parents, LocalPlayer:FindFirstChild("PlayerGui") or LocalPlayer) end)
+			local parent = parents[1]
+			for _, p in ipairs(parents) do
+				if p then parent = p; break end
+			end
+			if not parent then return end
+			local s = Instance.new("Sound")
+			s.Name = name or "CLL_LocalSound"
+			s.SoundId = soundId
+			s.Volume = math.clamp(volume, 0, 2)
+			s.PlaybackSpeed = 1
+			s.Looped = false
+			s.PlayOnRemove = false
+			s.Parent = parent
+			-- wait until loaded (max 2s)
+			local t0 = os.clock()
+			while s.TimeLength <= 0 and (os.clock() - t0) < 2 do
+				task.wait(0.05)
+			end
+			s:Play()
+			s.Ended:Connect(function()
+				pcall(function() s:Destroy() end)
+			end)
+			task.delay(math.max(3, (s.TimeLength > 0 and s.TimeLength or 2) + 1), function()
+				if s and s.Parent then pcall(function() s:Destroy() end) end
+			end)
 		end)
 	end)
 end
@@ -339,87 +357,91 @@ local function getEquippedToolName()
 	return nil
 end
 
-local function muteVanillaGunSounds()
-	-- LOCAL mute only: Volume = 0 / Stop — never Destroy (does not break gun logic)
+local function isVanillaFireSound(snd)
+	if not snd or not snd:IsA("Sound") then return false end
+	local n = string.lower(tostring(snd.Name))
+	-- never touch reload / melee / UI / footsteps
+	if n:find("reload") or n:find("pump") or n:find("draw") or n:find("equip")
+		or n:find("swing") or n:find("melee") or n:find("punch") or n:find("kick")
+		or n:find("empty") or n:find("dry") or n:find("cock") or n:find("bolt")
+		or n:find("step") or n:find("foot") or n:find("jump") or n:find("land")
+		or n:find("hurt") or n:find("hit") or n:find("impact") or n:find("cll_") then
+		return false
+	end
+	if n:find("fire") or n:find("shot") or n:find("shoot") or n:find("gun")
+		or n:find("blast") or n:find("bang") or n:find("weapon") or n:find("pellet") then
+		return true
+	end
+	return false
+end
+
+local function muteVanillaFireSoundsOnly()
 	local char = LocalPlayer.Character
 	if not char then return end
 	for _, inst in ipairs(char:GetDescendants()) do
-		if inst:IsA("Sound") and not tostring(inst.Name):find("CLL_") then
+		if inst:IsA("Sound") and isVanillaFireSound(inst) then
 			pcall(function()
 				inst.Volume = 0
 				if inst.Playing then inst:Stop() end
 			end)
 		end
 	end
-	-- backpack tools not equipped still ok
+	-- also under equipped tool only (name may be generic "Sound")
+	for _, tool in ipairs(char:GetChildren()) do
+		if tool:IsA("Tool") then
+			for _, inst in ipairs(tool:GetDescendants()) do
+				if inst:IsA("Sound") and not tostring(inst.Name):lower():find("cll_") then
+					local n = string.lower(tostring(inst.Name))
+					if not (n:find("reload") or n:find("pump") or n:find("draw") or n:find("equip")
+						or n:find("empty") or n:find("dry")) then
+						-- tool child sounds that start near our shot window = fire-ish
+						if inst.Playing or isVanillaFireSound(inst) or n == "sound" or n:find("shoot") or n:find("fire") then
+							pcall(function()
+								inst.Volume = 0
+								if inst.Playing then inst:Stop() end
+							end)
+						end
+					end
+				end
+			end
+		end
+	end
 end
 
 function playCustomGunSound(tool)
 	if not ST.CustomGunSoundsEnabled then return end
-	muteVanillaGunSounds()
+	local name = (type(tool) == "string" and tool) or (tool and tool.Name) or getEquippedToolName()
+	local key = resolveGunSoundKey(name)
+	-- ONLY known guns (Spas/Remington/AK/AR/P250/Deagle) — never melee/uber/empty hands
+	if not key then return end
+
+	local now = os.clock()
+	if ST._lastGunSnd and (now - ST._lastGunSnd) < 0.12 then
+		muteVanillaFireSoundsOnly()
+		return
+	end
+	ST._lastGunSnd = now
+
+	muteVanillaFireSoundsOnly()
+	task.spawn(function()
+		for _ = 1, 6 do
+			task.wait(0.03)
+			if not ST.CustomGunSoundsEnabled then break end
+			muteVanillaFireSoundsOnly()
+		end
+	end)
+
 	local id = nil
 	if ST.GunSoundOneForAll then
 		id = ST.GunSoundGlobalId
 	else
-		local name = (type(tool) == "string" and tool) or (tool and tool.Name) or getEquippedToolName()
-		local key = resolveGunSoundKey(name)
-		if key then id = CustomGunSoundIds[key] end
+		id = CustomGunSoundIds[key]
 	end
 	id = normalizeSoundId(id)
 	if id then
 		playLocalSound(id, ST.GunSoundVolume or 0.9, "CLL_GunSound")
 	end
 end
-
--- While custom gun sounds ON: keep muting vanilla tool sounds that try to play
-task.spawn(function()
-	local conn
-	local function hookChar(char)
-		if not char then return end
-		char.DescendantAdded:Connect(function(inst)
-			if not ST.CustomGunSoundsEnabled then return end
-			if inst:IsA("Sound") and not tostring(inst.Name):find("CLL_") then
-				pcall(function()
-					inst.Volume = 0
-					inst:GetPropertyChangedSignal("Playing"):Connect(function()
-						if ST.CustomGunSoundsEnabled and inst.Playing then
-							inst.Volume = 0
-							pcall(function() inst:Stop() end)
-						end
-					end)
-				end)
-			end
-		end)
-		for _, inst in ipairs(char:GetDescendants()) do
-			if inst:IsA("Sound") and not tostring(inst.Name):find("CLL_") then
-				pcall(function()
-					inst:GetPropertyChangedSignal("Playing"):Connect(function()
-						if ST.CustomGunSoundsEnabled and inst.Playing then
-							inst.Volume = 0
-							pcall(function() inst:Stop() end)
-						end
-					end)
-				end)
-			end
-		end
-	end
-	if LocalPlayer.Character then hookChar(LocalPlayer.Character) end
-	LocalPlayer.CharacterAdded:Connect(hookChar)
-	RunService.Heartbeat:Connect(function()
-		if not ST.CustomGunSoundsEnabled then return end
-		local char = LocalPlayer.Character
-		if not char then return end
-		for _, inst in ipairs(char:GetDescendants()) do
-			if inst:IsA("Sound") and inst.Playing and not tostring(inst.Name):find("CLL_") then
-				pcall(function()
-					inst.Volume = 0
-					inst:Stop()
-				end)
-			end
-		end
-	end)
-end)
-
 
 function playCustomHitSound()
 	if not ST.HitSoundEnabled then return end
@@ -435,13 +457,24 @@ function playCustomHitSound()
 			if id then table.insert(pool, id) end
 		end
 	end
-	-- fallback: preset / custom single if slots empty
 	if #pool == 0 then
-		local preset = HitSoundPresets and HitSoundPresets[ST.HitSoundPreset or "Click"]
-		local id = normalizeSoundId(CustomHitSoundId) or normalizeSoundId(preset)
+		local id = normalizeSoundId(CustomHitSoundId)
 		if id then table.insert(pool, id) end
 	end
-	if #pool == 0 then return end
+	if #pool == 0 then
+		local preset = HitSoundPresets and HitSoundPresets[ST.HitSoundPreset or "Click"]
+		local id = normalizeSoundId(preset)
+		if id then table.insert(pool, id) end
+	end
+	if #pool == 0 then
+		-- built-in Roblox assets (always available, no repo paths)
+		pool = {
+			"rbxassetid://12222225",
+			"rbxassetid://12222200",
+			"rbxasset://sounds/switch.wav",
+			"rbxasset://sounds/collide.wav",
+		}
+	end
 	local pick = pool[math.random(1, #pool)]
 	playLocalSound(pick, ST.HitSoundVolume or 0.9, "CLL_HitSound")
 end
@@ -470,7 +503,10 @@ local lastLocalShotOrigin = nil
 function markLocalShot(origin)
 	lastLocalShotAt = os.clock()
 	if typeof(origin) == "Vector3" then lastLocalShotOrigin = origin end
-	pcall(playCustomGunSound, getEquippedToolName())
+	local tn = getEquippedToolName()
+	if tn and resolveGunSoundKey(tn) then
+		pcall(playCustomGunSound, tn)
+	end
 end
 
 
@@ -4778,9 +4814,8 @@ local KillHL_Tracked = {} -- [Model] = os.clock()
 markKillCandidate = function(char)
 	if not char or not char:IsA("Model") then return end
 	local hum = char:FindFirstChildOfClass("Humanoid")
-	if hum and hum.Health <= 0 then return end -- corpse hits must not arm a highlight
+	if hum and hum.Health <= 0 then return end
 	KillHL_Tracked[char] = os.clock()
-	-- local hit sound (random among enabled slots) — no remote/tool touch
 	if ST.HitSoundEnabled then
 		local now = os.clock()
 		if not ST._lastHitSnd or (now - ST._lastHitSnd) > 0.05 then
@@ -4789,6 +4824,47 @@ markKillCandidate = function(char)
 		end
 	end
 end
+
+-- Fallback: if game Hit payload is weird, still SFX when HP drops shortly after our shot
+task.spawn(function()
+	local tracked = {}
+	local function watch(hum, model)
+		if not hum or tracked[hum] then return end
+		tracked[hum] = true
+		local last = hum.Health
+		hum.HealthChanged:Connect(function(hp)
+			if not ST.HitSoundEnabled then last = hp; return end
+			if hp < last and (os.clock() - (lastLocalShotAt or 0)) < 0.45 then
+				local now = os.clock()
+				if not ST._lastHitSnd or (now - ST._lastHitSnd) > 0.05 then
+					ST._lastHitSnd = now
+					pcall(playCustomHitSound)
+				end
+			end
+			last = hp
+		end)
+	end
+	local function scan()
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr ~= LocalPlayer and plr.Character then
+				local h = plr.Character:FindFirstChildOfClass("Humanoid")
+				if h then watch(h, plr.Character) end
+			end
+		end
+	end
+	Players.PlayerAdded:Connect(function(plr)
+		plr.CharacterAdded:Connect(function(ch)
+			task.wait(0.3)
+			local h = ch:FindFirstChildOfClass("Humanoid")
+			if h then watch(h, ch) end
+		end)
+	end)
+	while not ST.isUnloaded do
+		pcall(scan)
+		task.wait(2)
+	end
+end)
+
 
 playKillHighlight = function(char)
 	if not ST.KillHighlightEnabled or not char or not char.Parent then return end
@@ -4992,6 +5068,19 @@ oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
 	if type(checkcaller) == "function" then
 		local okc, mine = pcall(checkcaller)
 		if okc and mine then
+			-- still allow local hit SFX on our own Hit packets
+			pcall(function()
+				if method == "FireServer" and ST.HitSoundEnabled then
+					local a = {...}
+					if a[2] == "Hit" or (type(a[2]) == "string" and a[2]:lower() == "hit") then
+						local now = os.clock()
+						if not ST._lastHitSnd or (now - ST._lastHitSnd) > 0.04 then
+							ST._lastHitSnd = now
+							playCustomHitSound()
+						end
+					end
+				end
+			end)
 			return pass(...)
 		end
 	end
@@ -5110,7 +5199,7 @@ oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
 				end
 			end
 		end
-		-- track Hit packets for kill highlight (does not modify packet)
+		-- track Hit packets for kill highlight + hit sounds (does not modify packet)
 		if args[2] == "Hit" then
 			pcall(function()
 				local hitArg = args[3]
@@ -5122,7 +5211,14 @@ oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
 				end
 				if model then
 					markKillCandidate(model)
-					markLocalShot(nil)
+				end
+				-- hit sound even if model parse fails / our own checkcaller fire
+				if ST.HitSoundEnabled then
+					local now = os.clock()
+					if not ST._lastHitSnd or (now - ST._lastHitSnd) > 0.04 then
+						ST._lastHitSnd = now
+						playCustomHitSound()
+					end
 				end
 			end)
 		end
@@ -5676,7 +5772,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v12.55-dt", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v12.58-dw", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(150, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -6328,21 +6424,15 @@ end
 
 
 
--- ==================== LOCAL INVIS (void stay + FE seat) ====================
--- Teleport body into void and KEEP it there. Seat welded at void so you can still move (humanoid).
--- On disable → TP back to last ground CF (saved when enabling) or liveCF if you want return-to-walk-spot:
--- we keep groundCF from enable moment for return.
+
+-- ==================== LOCAL INVIS (classic FE: far void hop → seat weld → back to ground) ====================
 local LI = {
 	seat = nil,
-	groundCF = nil,  -- where you stood when enabling (return on disable)
-	liveCF = nil,
+	groundCF = nil,
 	on = false,
-	holdConn = nil,
 }
 
 local function LocalInvisCleanup()
-	if LI.holdConn then pcall(function() LI.holdConn:Disconnect() end) LI.holdConn = nil end
-	if LI._track then pcall(function() LI._track:Disconnect() end) LI._track = nil end
 	for _, n in ipairs({"invischair", "CLL_LocalInvisSeat", "InvisBoxMethod2"}) do
 		local s = workspace:FindFirstChild(n)
 		if s then pcall(function() s:Destroy() end) end
@@ -6365,22 +6455,17 @@ local function SetLocalInvis(on)
 	ST.LocalInvisEnabled = on
 
 	if not on then
-		local returnCF = LI.groundCF or LI.liveCF
+		local _, _, root = getCharacterParts()
+		local stay = (root and root.CFrame) or LI.groundCF
 		LocalInvisCleanup()
 		LI_SetTransparency(0)
-		local _, _, root = getCharacterParts()
-		if root and returnCF then
+		if root and stay then
 			pcall(function()
 				root.AssemblyLinearVelocity = Vector3.zero
-				root.CFrame = returnCF
-			end)
-			task.defer(function()
-				local _, _, r = getCharacterParts()
-				if r and returnCF then pcall(function() r.CFrame = returnCF end) end
+				root.CFrame = stay
 			end)
 		end
 		LI.groundCF = nil
-		LI.liveCF = nil
 		LI.on = false
 		if CLL_Notify then CLL_Notify("Local Invis", "OFF") end
 		return
@@ -6401,13 +6486,14 @@ local function SetLocalInvis(on)
 
 	LocalInvisCleanup()
 	LI_SetTransparency(0.75)
-	LI.groundCF = root.CFrame  -- return here on disable
-	LI.liveCF = root.CFrame
+	LI.groundCF = root.CFrame
+	local savedpos = root.CFrame
 
+	-- FAR void (not +100 studs)
 	local voidPos = Vector3.new(
-		(math.random(0, 1) == 0 and -1 or 1) * math.random(3000, 8000),
-		math.random(2000, 6000),
-		(math.random(0, 1) == 0 and -1 or 1) * math.random(3000, 8000)
+		root.Position.X + (math.random(0, 1) == 0 and -1 or 1) * math.random(2500, 6000),
+		math.clamp(root.Position.Y + math.random(1200, 3500), 800, 8000),
+		root.Position.Z + (math.random(0, 1) == 0 and -1 or 1) * math.random(2500, 6000)
 	)
 
 	task.spawn(function()
@@ -6415,25 +6501,21 @@ local function SetLocalInvis(on)
 		local hrp = character and character:FindFirstChild("HumanoidRootPart")
 		if not hrp or not ST.LocalInvisEnabled then return end
 
-		-- hard park in void (stay here — do NOT pull seat back to ground)
-		for _ = 1, 3 do
+		for _ = 1, 4 do
 			pcall(function()
 				hrp.AssemblyLinearVelocity = Vector3.zero
 				hrp.CFrame = CFrame.new(voidPos)
 				character:MoveTo(voidPos)
 			end)
-			task.wait(0.05)
-			hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+			task.wait(0.06)
 			character = LocalPlayer.Character
+			hrp = character and character:FindFirstChild("HumanoidRootPart")
 			if not hrp then return end
 		end
 
-		character = LocalPlayer.Character
-		hrp = character and character:FindFirstChild("HumanoidRootPart")
-		if not character or not hrp or not ST.LocalInvisEnabled then
+		if not ST.LocalInvisEnabled then
 			LI_SetTransparency(0)
 			LI.on = false
-			ST.LocalInvisEnabled = false
 			return
 		end
 
@@ -6443,7 +6525,7 @@ local function SetLocalInvis(on)
 		Seat.CanCollide = false
 		Seat.Transparency = 1
 		Seat.Size = Vector3.new(2, 0.2, 2)
-		Seat.CFrame = CFrame.new(voidPos)
+		Seat.CFrame = hrp.CFrame
 		Seat.Parent = workspace
 		LI.seat = Seat
 
@@ -6454,7 +6536,7 @@ local function SetLocalInvis(on)
 			ST.LocalInvisEnabled = false
 			LI.on = false
 			LI_SetTransparency(0)
-			pcall(function() hrp.CFrame = LI.groundCF end)
+			pcall(function() hrp.CFrame = savedpos end)
 			return
 		end
 
@@ -6463,26 +6545,11 @@ local function SetLocalInvis(on)
 		Weld.Part1 = torso
 		Weld.Parent = Seat
 
-		-- KEEP in void — re-push if game tries to snap back to ground
-		LI.holdConn = RunService.Heartbeat:Connect(function()
-			if not ST.LocalInvisEnabled then return end
-			local ch = LocalPlayer.Character
-			local r = ch and ch:FindFirstChild("HumanoidRootPart")
-			if not r then return end
-			-- if something yanked us near ground (within 500 of enable pos), push back to void
-			if LI.groundCF and (r.Position - LI.groundCF.Position).Magnitude < 400 then
-				pcall(function()
-					r.CFrame = CFrame.new(voidPos)
-					r.AssemblyLinearVelocity = Vector3.zero
-					if LI.seat and LI.seat.Parent then
-						LI.seat.CFrame = CFrame.new(voidPos)
-					end
-				end)
-			end
-			LI.liveCF = r.CFrame
-		end)
+		task.wait()
+		-- client returns to ground (FE desync for others)
+		pcall(function() Seat.CFrame = savedpos end)
 
-		if CLL_Notify then CLL_Notify("Local Invis", "ON (void)") end
+		if CLL_Notify then CLL_Notify("Local Invis", "ON") end
 	end)
 end
 
@@ -6658,7 +6725,7 @@ pages.Combat, "ATTACK", {
 			SetLocalInvis(v)
 		end, buildDetail = function(d)
 			local hint = new("TextLabel", {
-				Text = "Body goes to void and stays there. On disable you return to the place where you enabled it.",
+				Text = "FE invis: far void hop + seat, you stay on ground. Disable = remove seat at current pos.",
 				Font = Enum.Font.Gotham, TextSize = 11, TextColor3 = Theme.Dim,
 				TextWrapped = true, BackgroundTransparency = 1,
 				Size = UDim2.new(1, -16, 0, 48), LayoutOrder = 1, Parent = d,
@@ -7049,7 +7116,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v12.55-dt"
+	vBuild.Text = "v12.58-dw"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
