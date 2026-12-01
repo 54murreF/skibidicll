@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v12.58-dx (local gun/hit sounds↔toggle sync, SKY out of Combat)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v12.59-dy (local gun/hit sounds↔toggle sync, SKY out of Combat)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -846,13 +846,16 @@ local function CLL_FireServer(remote, ...)
 end
 
 function HelperFire(...)
+	local hfArgs = { ... }
 	if not HelperBE then
 		pcall(function()
 			HelperBE = LocalPlayer:FindFirstChild("PlayerScripts") and LocalPlayer.PlayerScripts:FindFirstChild("Helper")
 		end)
 		if not HelperBE then return end
 	end
-	pcall(HelperBE.Fire, HelperBE, ...)
+	pcall(function()
+		HelperBE:Fire(table.unpack(hfArgs))
+	end)
 end
 
 
@@ -5061,15 +5064,16 @@ oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
 	-- capture method BEFORE any other call. Raycast/Instance inside this hook
 	-- replaces the namecall method, so FireServer never reaches the server.
 	local method = getnamecallmethod()
-	local function pass(...)
+	-- capture varargs ONCE — never use ... inside nested non-vararg functions
+	local args = { ... }
+	local function pass()
 		if setnamecallmethod then pcall(setnamecallmethod, method) end
-		return oldNamecall(self, ...)
+		return oldNamecall(self, table.unpack(args))
 	end
 	if type(checkcaller) == "function" then
 		local okc, mine = pcall(checkcaller)
 		if okc and mine then
-			-- still allow local hit SFX on our own Hit packets (capture ... in vararg scope)
-			local a2 = select(2, ...)
+			local a2 = args[2]
 			if method == "FireServer" and ST.HitSoundEnabled and (a2 == "Hit" or (type(a2) == "string" and string.lower(a2) == "hit")) then
 				local now = os.clock()
 				if not ST._lastHitSnd or (now - ST._lastHitSnd) > 0.04 then
@@ -5077,10 +5081,9 @@ oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
 					pcall(playCustomHitSound)
 				end
 			end
-			return pass(...)
+			return pass()
 		end
 	end
-	local args = { ... }
 
 	-- Real tracers: some guns ray from camera ScreenPointToRay instead of Mouse.Hit
 	if ST.SilentAimEnabled and typeof(_G.CLL_AimPos) == "Vector3" then
@@ -5160,7 +5163,7 @@ oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
 			task.defer(function()
 				if typeof(origin) == "Vector3" then pcall(markLocalShot, origin) end
 			end)
-			return pass(...)
+			return pass()
 		end
 		-- Silent / wallbang: rewrite Hit onto aimed part (otherwise ray hits the wall)
 		if args[2] == "Hit" and ST.SilentAimEnabled and silentAimLocalGun() then
@@ -5263,7 +5266,7 @@ oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
 			end
 		end)
 	end
-	return pass(...)
+	return pass()
 end)
 
 
@@ -5768,7 +5771,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v12.58-dx", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v12.59-dy", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(150, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -7112,7 +7115,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v12.58-dx"
+	vBuild.Text = "v12.59-dy"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
