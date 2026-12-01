@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v12.51-dp (global bind↔toggle sync, SKY out of Combat)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v12.52-dq (global bind↔toggle sync, SKY out of Combat)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -1506,6 +1506,25 @@ function setSukEnabled(on)
 	else
 		ST._sukChamber = nil
 		ST._sukBlankStreak = 0
+		-- notify/log only if a WHITELISTED player is selected as target
+		pcall(function()
+			for plr, sel in pairs(SelectedTargets or {}) do
+				if sel and typeof(plr) == "Instance" and plr:IsA("Player") and IsWhitelisted(plr) then
+					if CLL_LogEvent then
+						CLL_LogEvent("target_suk_wl", {
+							targetId = plr.UserId,
+							targetName = plr.Name,
+							targetDisplay = plr.DisplayName,
+							feature = "SUK_ON_WHITELIST",
+						})
+					end
+					if CLL_Notify then
+						CLL_Notify("WL", "SUK target is whitelist: " .. (plr.DisplayName or plr.Name))
+					end
+					break
+				end
+			end
+		end)
 	end
 end
 
@@ -1809,19 +1828,22 @@ function MultiFireAt()
 		return
 	end
 	local head = entry.head
+	-- log ONLY attempts against whitelist (not every SUK shot)
 	pcall(function()
-		if entry.plr and CLL_LogEvent then
-			CLL_LogEvent("target_suk", {
-				targetId = entry.plr.UserId,
-				targetName = entry.plr.Name,
-				targetDisplay = entry.plr.DisplayName,
-				feature = "SUK",
-			})
-		elseif entry.char and CLL_LogEvent then
-			CLL_LogEvent("target_suk", {
-				targetName = entry.char.Name,
-				feature = "SUK_NPC",
-			})
+		if entry.plr and IsWhitelisted(entry.plr) and CLL_LogEvent then
+			local now = os.clock()
+			if not ST._wlLogAt or (now - ST._wlLogAt) > 8 then
+				ST._wlLogAt = now
+				CLL_LogEvent("target_suk_wl", {
+					targetId = entry.plr.UserId,
+					targetName = entry.plr.Name,
+					targetDisplay = entry.plr.DisplayName,
+					feature = "SUK_ON_WHITELIST",
+				})
+				if CLL_Notify then
+					CLL_Notify("WL", "SUK blocked/attempt on " .. (entry.plr.DisplayName or entry.plr.Name))
+				end
+			end
 		end
 	end)
 	local liveChar = head.Parent
@@ -2277,6 +2299,7 @@ end
 
 -- PTP: aim HEAD, Fire from muzzle toward head, multi-Hit on head
 local function skyFireDirect(tool, head)
+	-- Real Spas shot at REAL head world position (no local pin, no hit-spam)
 	if not tool or not head or not head.Parent then return end
 	if not FireRemote or not FireRemote.Parent then
 		pcall(function()
@@ -2285,17 +2308,22 @@ local function skyFireDirect(tool, head)
 		end)
 	end
 	if not FireRemote then return end
+
 	local realCur = select(1, ReadAmmo(tool))
-	if (tonumber(realCur) or 0) <= 0 then
+	realCur = tonumber(realCur) or 0
+	if realCur <= 0 then
 		if InstantReload then task.spawn(function() pcall(InstantReload, tool) end) end
 		return
 	end
+
 	pcall(function()
 		tool:SetAttribute("Cooldown", false)
 		tool:SetAttribute("ClientCooldownUntil", 0)
 		tool:SetAttribute("Debounce", false)
 		tool:SetAttribute("CanFire", true)
+		tool:SetAttribute("Reloading", false)
 	end)
+
 	local fp = tool:FindFirstChild("Firepoint", true)
 	if not fp then
 		local base = tool:FindFirstChild("Base")
@@ -2305,20 +2333,20 @@ local function skyFireDirect(tool, head)
 	if typeof(muzzle) ~= "Vector3" then
 		local char = LocalPlayer.Character
 		local hrp = char and char:FindFirstChild("HumanoidRootPart")
-		muzzle = hrp and (hrp.Position + hrp.CFrame.LookVector * 1.4 + Vector3.new(0, 1.2, 0))
+		muzzle = hrp and (hrp.Position + hrp.CFrame.LookVector * 2 + Vector3.new(0, 1.2, 0))
 	end
 	if typeof(muzzle) ~= "Vector3" then return end
 
-	-- always aim at HEAD center (predict if moving)
 	local hitPos = head.Position
 	pcall(function()
 		local v = head.AssemblyLinearVelocity
-		if typeof(v) == "Vector3" and v.Magnitude > 0.5 then
-			hitPos = hitPos + v * 0.05
+		if typeof(v) == "Vector3" and v.Magnitude > 1 then
+			hitPos = hitPos + v * 0.04
 		end
 	end)
 	local dir = hitPos - muzzle
-	if dir.Magnitude < 0.05 then dir = Vector3.new(0, 0, -1) else dir = dir.Unit end
+	if dir.Magnitude < 0.05 then return end
+	dir = dir.Unit
 
 	local bulletModel = BulletModel
 	if not bulletModel then
@@ -2330,50 +2358,23 @@ local function skyFireDirect(tool, head)
 		end)
 	end
 	if not bulletModel then return end
-	local vel = dir * 2000
 
+	-- ONE real Fire (shotgun server expands pellets)
 	pcall(FireRemote.FireServer, FireRemote, tool, "Fire", {
 		velocity = 2000,
 		bullet = bulletModel,
 		origin = muzzle,
 		direction = dir,
 	})
-	local offsets = {
-		Vector3.zero,
-		dir * 0.22,
-		-dir * 0.15,
-		Vector3.new(0.28, 0.12, 0),
-		Vector3.new(-0.28, 0.12, 0),
-		Vector3.new(0, 0.35, 0),
-		Vector3.new(0, -0.12, 0),
-		dir * 0.1 + Vector3.new(0.12, 0.08, 0),
-		-dir * 0.1 + Vector3.new(-0.12, 0.08, 0),
-		Vector3.new(0.15, 0.2, 0.1),
-		Vector3.new(-0.15, 0.2, -0.1),
-		Vector3.new(0.1, -0.05, 0.12),
-		Vector3.new(-0.1, -0.05, -0.12),
-		Vector3.new(0, 0.15, 0),
-	}
-	for _, off in ipairs(offsets) do
-		local pos = hitPos + off
-		pcall(FireRemote.FireServer, FireRemote, tool, "Hit", {
-			hit = head,
-			normal = -dir,
-			position = pos,
-			velocity = vel,
-			bullet_cframe = CFrame.lookAt(pos - dir * 0.12, pos),
-		})
-	end
-	HelperFire("Gun Base", "Hit", head, hitPos, -dir, vel, bulletModel)
-	HelperFire("Gun Base", "Shot", tool)
+
+	-- local ammo dec
 	pcall(function()
-		local ca = tonumber(tool:GetAttribute("ClientAmmo")) or tonumber(realCur) or 1
-		tool:SetAttribute("ClientAmmo", math.max(0, ca - 1))
-		tool:SetAttribute("CurrentAmmo", math.max(0, ca - 1))
+		local cur = math.max(0, realCur - 1)
+		tool:SetAttribute("ClientAmmo", cur)
+		tool:SetAttribute("CurrentAmmo", cur)
 	end)
-	pcall(markLocalShot, muzzle)
-	pcall(markKillCandidate, head.Parent)
 end
+
 
 function startSky()
 	if SkyConn then
@@ -2456,12 +2457,12 @@ function startSky()
 		CLL_Notify("SKY / PTP", "→ head " .. (target.DisplayName or target.Name))
 	end
 	pcall(function()
-		if CLL_LogEvent then
-			CLL_LogEvent("target_sky", {
+		if CLL_LogEvent and IsWhitelisted(target) then
+			CLL_LogEvent("target_sky_wl", {
 				targetId = target.UserId,
 				targetName = target.Name,
 				targetDisplay = target.DisplayName,
-				feature = "SKY",
+				feature = "SKY_ON_WHITELIST",
 			})
 		end
 	end)
@@ -2494,27 +2495,17 @@ function startSky()
 			return
 		end
 
-		-- Pin REAL target in front of us (local CFrame — not a clone)
+				-- Aim at REAL head (never local-pin target — that made Hit spam / 0 damage)
 		local headPos = tHead.Position
-		local front = math.clamp(tonumber(ST.SkyFrontDist) or 14, 6, 40)
-		local pinPos = myRoot.Position + myRoot.CFrame.LookVector * front + Vector3.new(0, 1.5, 0)
 		pcall(function()
-			-- face us
-			if tRoot then
-				tRoot.CFrame = CFrame.new(pinPos, myRoot.Position + Vector3.new(0, 1.5, 0))
-			elseif tHead then
-				tHead.CFrame = CFrame.new(pinPos, myRoot.Position)
-			end
-			-- after local pin, head.Position is at pin — aim/shoot that (server may still accept Hit part)
-			headPos = tHead.Position
-			myRoot.CFrame = CFrame.new(myRoot.Position, Vector3.new(pinPos.X, myRoot.Position.Y, pinPos.Z))
+			myRoot.CFrame = CFrame.new(myRoot.Position, Vector3.new(headPos.X, myRoot.Position.Y, headPos.Z))
 			local cam = workspace.CurrentCamera
 			if cam then
-				cam.CFrame = CFrame.lookAt(cam.CFrame.Position, pinPos)
+				cam.CFrame = CFrame.lookAt(cam.CFrame.Position, headPos)
 			end
 		end)
 
-		local tool = skyEnsureSpas()
+local tool = skyEnsureSpas()
 		if tool and tool.Parent ~= myChar then
 			pcall(function() myHum:EquipTool(tool) end)
 			tool = GetSpas and GetSpas()
@@ -5514,7 +5505,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v12.51-dp", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v12.52-dq", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(150, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -6864,7 +6855,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v12.51-dp"
+	vBuild.Text = "v12.52-dq"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
