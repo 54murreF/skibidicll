@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v12.54-ds (local gun/hit sounds↔toggle sync, SKY out of Combat)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v12.55-dt (local gun/hit sounds↔toggle sync, SKY out of Combat)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -214,11 +214,11 @@ local ST = {
 	HitSoundVolume = 0.9,
 	HitSoundPreset = "Click",
 	HitSoundSlot1On = true,
-	HitSoundSlot1Id = "https://raw.githubusercontent.com/54murreF/skibidicll/main/pulya-probivaet-jest.mp3",
-	HitSoundSlot2On = true,
-	HitSoundSlot2Id = "https://raw.githubusercontent.com/54murreF/skibidicll/main/the-sound-of-a-rubber-bullet-hitting-a-can.mp3",
-	HitSoundSlot3On = true,
-	HitSoundSlot3Id = "https://raw.githubusercontent.com/54murreF/skibidicll/main/udar-po-jelezu--zvenyaschiy.mp3",
+	HitSoundSlot1Id = "",
+	HitSoundSlot2On = false,
+	HitSoundSlot2Id = "",
+	HitSoundSlot3On = false,
+	HitSoundSlot3Id = "",
 	SilentAimPart = "Head",
 	GunSoundVolume = 0.9,
 	GunSoundOneForAll = false,
@@ -5676,7 +5676,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v12.54-ds", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v12.55-dt", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(150, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -7049,7 +7049,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v12.54-ds"
+	vBuild.Text = "v12.55-dt"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
@@ -8583,7 +8583,7 @@ buildFeaturePage(pages.Effects, "EFFECTS", {
 		detailTextBox(d, 8, "P250 id", function() return CustomGunSoundIds["P250"] or "" end, function(v) CustomGunSoundIds["P250"] = tostring(v or "") end)
 		detailTextBox(d, 9, "Deagle id", function() return CustomGunSoundIds["Deagle"] or "" end, function(v) CustomGunSoundIds["Deagle"] = tostring(v or "") end)
 		local hint = new("TextLabel", {
-			Text = "LOCAL only. Vanilla gun sounds muted (Volume=0/Stop, no Destroy). Paste rbxassetid or URL per gun.",
+			Text = "LOCAL only. Vanilla muted (Volume=0/Stop, no Destroy). Paste rbxassetid per gun only.",
 			Font = Enum.Font.Gotham, TextSize = 11, TextColor3 = Theme.Dim, TextWrapped = true,
 			BackgroundTransparency = 1, Size = UDim2.new(1, -16, 0, 36), LayoutOrder = 20, Parent = d,
 		})
@@ -8599,7 +8599,7 @@ buildFeaturePage(pages.Effects, "EFFECTS", {
 		detailToggle(d, 6, "Slot 3 enabled", ST.HitSoundSlot3On == true, function(v) ST.HitSoundSlot3On = v end)
 		detailTextBox(d, 7, "Slot 3 sound id", function() return ST.HitSoundSlot3Id or "" end, function(v) ST.HitSoundSlot3Id = tostring(v or "") end)
 		local hint = new("TextLabel", {
-			Text = "Defaults: 3 hit mp3 from skibidicll repo (random). Local only. Slot ids overridable.",
+			Text = "Paste rbxassetid per slot. Enabled slots play at random on hit (local only).",
 			Font = Enum.Font.Gotham, TextSize = 11, TextColor3 = Theme.Dim, TextWrapped = true,
 			BackgroundTransparency = 1, Size = UDim2.new(1, -16, 0, 32), LayoutOrder = 20, Parent = d,
 		})
@@ -9616,7 +9616,7 @@ local
 -- ==================== MENU MUSIC (shared: URL → writefile → getcustomasset) ====================
 -- For EVERY user: host the mp3 on GitHub raw / CDN. Local-only files only work on that PC.
 -- Prefer rbxassetid:// if you uploaded the track to Roblox.
-CLL_MENU_MUSIC_URL = CLL_MENU_MUSIC_URL or "https://raw.githubusercontent.com/54murreF/skibidicll/main/Aleksandr_Pistoletov_-_Gladiator_78264057.mp3"
+CLL_MENU_MUSIC_URL = CLL_MENU_MUSIC_URL or ""
 CLL_MENU_MUSIC_ASSET = CLL_MENU_MUSIC_ASSET or "" -- optional "rbxassetid://123" overrides URL
 do
 	local SS = game:GetService("SoundService")
