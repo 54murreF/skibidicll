@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v12.52-dq (global bind↔toggle sync, SKY out of Combat)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v12.54-ds (local gun/hit sounds↔toggle sync, SKY out of Combat)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -98,8 +98,10 @@ local ST = {
 	RockTrajectoryEnabled = false,
 	FullbrightBrightness = 2,
 	AntiCamShakeEnabled = false,
-	CustomKillSoundEnabled = false, -- REMOVED
-	CustomGunSoundsEnabled = false, -- REMOVED
+	CustomKillSoundEnabled = false,
+	CustomGunSoundsEnabled = false,
+	GunSoundOneForAll = false,
+	GunSoundGlobalId = "",
 	ReloadSpeed = 0.055,
 	AntiCCEnabled = false,
 	SUK_MaxPerTick = 1,
@@ -211,8 +213,16 @@ local ST = {
 	HitSoundEnabled = false,
 	HitSoundVolume = 0.9,
 	HitSoundPreset = "Click",
+	HitSoundSlot1On = true,
+	HitSoundSlot1Id = "https://raw.githubusercontent.com/54murreF/skibidicll/main/pulya-probivaet-jest.mp3",
+	HitSoundSlot2On = true,
+	HitSoundSlot2Id = "https://raw.githubusercontent.com/54murreF/skibidicll/main/the-sound-of-a-rubber-bullet-hitting-a-can.mp3",
+	HitSoundSlot3On = true,
+	HitSoundSlot3Id = "https://raw.githubusercontent.com/54murreF/skibidicll/main/udar-po-jelezu--zvenyaschiy.mp3",
 	SilentAimPart = "Head",
 	GunSoundVolume = 0.9,
+	GunSoundOneForAll = false,
+	GunSoundGlobalId = "",
 	VRTargetEnabled = false,
 	VRCarryTest = true, -- Q/G carry mirror when VR on
 	HitboxFilterEnabled = false, -- when true: only HitboxSelectedTargets; when false: all players
@@ -261,28 +271,180 @@ local HitSoundPresets = {
 }
 
 local CustomGunSoundIds = {
+	-- leave empty until you paste rbxassetid from repo; per-weapon overrides
 	["Spas 12"] = "",
-	["Spas12"] = "",
-	["SPAS 12"] = "",
 	["Remington"] = "",
 	["AK47"] = "",
-	["AK-47"] = "",
 	["AR"] = "",
 	["P250"] = "",
 	["Deagle"] = "",
 }
+-- aliases map into the 6 keys above
 function resolveGunSoundKey(toolName)
 	if not toolName then return nil end
-	local n = string.lower(toolName)
+	local n = string.lower(tostring(toolName))
 	if n:find("spas") then return "Spas 12" end
 	if n:find("remington") then return "Remington" end
-	if n:find("ak") or n:find("kalash") or n:find("калиш") then return "AK47" end
+	if n:find("ak") or n:find("kalash") or n:find("кал") then return "AK47" end
 	if n:find("p250") then return "P250" end
 	if n:find("deagle") or n:find("desert") then return "Deagle" end
-	if n:find("ar%-15") or n == "ar" or n:find("ar15") then return "AR" end
-	return toolName
+	if n:find("ar%-15") or n:find("ar15") or n == "ar" or n:find("m4") then return "AR" end
+	return nil
 end
 
+local function normalizeSoundId(id)
+	if id == nil then return nil end
+	id = tostring(id):gsub("^%s+", ""):gsub("%s+$", "")
+	if id == "" then return nil end
+	-- GitHub raw / any http(s) URL (executor-local play)
+	if id:find("^https?://") then return id end
+	if id:find("rbxassetid://") or id:find("rbxasset://") then return id end
+	local num = id:match("(%d+)")
+	if num then return "rbxassetid://" .. num end
+	return nil
+end
+
+-- LOCAL ONLY: never touch tool.Sound / never FireServer audio — cannot break gun logic
+local function playLocalSound(soundId, volume, name)
+	soundId = normalizeSoundId(soundId)
+	if not soundId then return end
+	volume = tonumber(volume) or 0.9
+	pcall(function()
+		local parent = workspace.CurrentCamera or LocalPlayer:FindFirstChild("PlayerGui") or LocalPlayer
+		local s = Instance.new("Sound")
+		s.Name = name or "CLL_LocalSound"
+		s.SoundId = soundId
+		s.Volume = math.clamp(volume, 0, 2)
+		s.PlayOnRemove = false
+		s.Parent = parent
+		-- some executors need :Play after short delay for http assets
+		task.defer(function()
+			pcall(function() s:Play() end)
+		end)
+		s.Ended:Connect(function()
+			pcall(function() s:Destroy() end)
+		end)
+		task.delay(12, function()
+			if s and s.Parent then pcall(function() s:Destroy() end) end
+		end)
+	end)
+end
+
+local function getEquippedToolName()
+	local char = LocalPlayer.Character
+	if not char then return nil end
+	for _, c in ipairs(char:GetChildren()) do
+		if c:IsA("Tool") then return c.Name end
+	end
+	return nil
+end
+
+local function muteVanillaGunSounds()
+	-- LOCAL mute only: Volume = 0 / Stop — never Destroy (does not break gun logic)
+	local char = LocalPlayer.Character
+	if not char then return end
+	for _, inst in ipairs(char:GetDescendants()) do
+		if inst:IsA("Sound") and not tostring(inst.Name):find("CLL_") then
+			pcall(function()
+				inst.Volume = 0
+				if inst.Playing then inst:Stop() end
+			end)
+		end
+	end
+	-- backpack tools not equipped still ok
+end
+
+function playCustomGunSound(tool)
+	if not ST.CustomGunSoundsEnabled then return end
+	muteVanillaGunSounds()
+	local id = nil
+	if ST.GunSoundOneForAll then
+		id = ST.GunSoundGlobalId
+	else
+		local name = (type(tool) == "string" and tool) or (tool and tool.Name) or getEquippedToolName()
+		local key = resolveGunSoundKey(name)
+		if key then id = CustomGunSoundIds[key] end
+	end
+	id = normalizeSoundId(id)
+	if id then
+		playLocalSound(id, ST.GunSoundVolume or 0.9, "CLL_GunSound")
+	end
+end
+
+-- While custom gun sounds ON: keep muting vanilla tool sounds that try to play
+task.spawn(function()
+	local conn
+	local function hookChar(char)
+		if not char then return end
+		char.DescendantAdded:Connect(function(inst)
+			if not ST.CustomGunSoundsEnabled then return end
+			if inst:IsA("Sound") and not tostring(inst.Name):find("CLL_") then
+				pcall(function()
+					inst.Volume = 0
+					inst:GetPropertyChangedSignal("Playing"):Connect(function()
+						if ST.CustomGunSoundsEnabled and inst.Playing then
+							inst.Volume = 0
+							pcall(function() inst:Stop() end)
+						end
+					end)
+				end)
+			end
+		end)
+		for _, inst in ipairs(char:GetDescendants()) do
+			if inst:IsA("Sound") and not tostring(inst.Name):find("CLL_") then
+				pcall(function()
+					inst:GetPropertyChangedSignal("Playing"):Connect(function()
+						if ST.CustomGunSoundsEnabled and inst.Playing then
+							inst.Volume = 0
+							pcall(function() inst:Stop() end)
+						end
+					end)
+				end)
+			end
+		end
+	end
+	if LocalPlayer.Character then hookChar(LocalPlayer.Character) end
+	LocalPlayer.CharacterAdded:Connect(hookChar)
+	RunService.Heartbeat:Connect(function()
+		if not ST.CustomGunSoundsEnabled then return end
+		local char = LocalPlayer.Character
+		if not char then return end
+		for _, inst in ipairs(char:GetDescendants()) do
+			if inst:IsA("Sound") and inst.Playing and not tostring(inst.Name):find("CLL_") then
+				pcall(function()
+					inst.Volume = 0
+					inst:Stop()
+				end)
+			end
+		end
+	end)
+end)
+
+
+function playCustomHitSound()
+	if not ST.HitSoundEnabled then return end
+	local pool = {}
+	local slots = {
+		{ ST.HitSoundSlot1On, ST.HitSoundSlot1Id },
+		{ ST.HitSoundSlot2On, ST.HitSoundSlot2Id },
+		{ ST.HitSoundSlot3On, ST.HitSoundSlot3Id },
+	}
+	for _, sl in ipairs(slots) do
+		if sl[1] then
+			local id = normalizeSoundId(sl[2])
+			if id then table.insert(pool, id) end
+		end
+	end
+	-- fallback: preset / custom single if slots empty
+	if #pool == 0 then
+		local preset = HitSoundPresets and HitSoundPresets[ST.HitSoundPreset or "Click"]
+		local id = normalizeSoundId(CustomHitSoundId) or normalizeSoundId(preset)
+		if id then table.insert(pool, id) end
+	end
+	if #pool == 0 then return end
+	local pick = pool[math.random(1, #pool)]
+	playLocalSound(pick, ST.HitSoundVolume or 0.9, "CLL_HitSound")
+end
 
 local AntiCC_Flags = {
 	Stunned = true, Endlag = true, Hurt = true, Kicking = true,
@@ -308,6 +470,7 @@ local lastLocalShotOrigin = nil
 function markLocalShot(origin)
 	lastLocalShotAt = os.clock()
 	if typeof(origin) == "Vector3" then lastLocalShotOrigin = origin end
+	pcall(playCustomGunSound, getEquippedToolName())
 end
 
 
@@ -4617,6 +4780,14 @@ markKillCandidate = function(char)
 	local hum = char:FindFirstChildOfClass("Humanoid")
 	if hum and hum.Health <= 0 then return end -- corpse hits must not arm a highlight
 	KillHL_Tracked[char] = os.clock()
+	-- local hit sound (random among enabled slots) — no remote/tool touch
+	if ST.HitSoundEnabled then
+		local now = os.clock()
+		if not ST._lastHitSnd or (now - ST._lastHitSnd) > 0.05 then
+			ST._lastHitSnd = now
+			pcall(playCustomHitSound)
+		end
+	end
 end
 
 playKillHighlight = function(char)
@@ -5505,7 +5676,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v12.52-dq", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v12.54-ds", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(150, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -6007,6 +6178,29 @@ function detailColor(parent, order, title, getColor, setColor)
 	channel(0, "R", function() return r end, function(v) r = v; setColor(Color3.new(r, g, b)); preview.BackgroundColor3 = Color3.new(r, g, b) end)
 	channel(1, "G", function() return g end, function(v) g = v; setColor(Color3.new(r, g, b)); preview.BackgroundColor3 = Color3.new(r, g, b) end)
 	channel(2, "B", function() return b end, function(v) b = v; setColor(Color3.new(r, g, b)); preview.BackgroundColor3 = Color3.new(r, g, b) end)
+end
+
+
+function detailTextBox(parent, order, text, getValue, setValue, placeholder)
+	local wrap = new("Frame", { Size = UDim2.new(1, -16, 0, 48), BackgroundTransparency = 1, LayoutOrder = order, Parent = parent })
+	label({ Text = text, TextSize = 13, Size = UDim2.new(1, 0, 0, 16), Position = UDim2.fromOffset(0, 0), Parent = wrap })
+	local box = Instance.new("TextBox")
+	box.Size = UDim2.new(1, 0, 0, 26)
+	box.Position = UDim2.fromOffset(0, 18)
+	box.BackgroundColor3 = Theme.Row
+	box.TextColor3 = Theme.Text
+	box.PlaceholderText = placeholder or "rbxassetid://..."
+	box.Text = tostring((getValue and getValue()) or "")
+	box.TextSize = 12
+	box.Font = Enum.Font.Gotham
+	box.ClearTextOnFocus = false
+	box.Parent = wrap
+	pcall(function()
+		Instance.new("UICorner", box).CornerRadius = UDim.new(0, 6)
+	end)
+	box.FocusLost:Connect(function()
+		if setValue then pcall(setValue, box.Text) end
+	end)
 end
 
 function detailToggle(parent, order, text, initial, cb, desc)
@@ -6855,7 +7049,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v12.52-dq"
+	vBuild.Text = "v12.54-ds"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
@@ -7588,10 +7782,17 @@ pcall(function() if watermarkMain then watermarkMain:Destroy() end end)
 			wingColor = colorToArr(Cosmetics.getWingsColor and Cosmetics.getWingsColor() or Color3.fromRGB(180, 80, 255)),
 			killSoundId = CustomKillSoundId,
 			gunSounds = CustomGunSoundIds,
+			gunSoundsOn = ST.CustomGunSoundsEnabled,
+			gunOneForAll = ST.GunSoundOneForAll,
+			gunGlobalId = ST.GunSoundGlobalId,
+			gunVol = ST.GunSoundVolume,
 			hitSound = ST.HitSoundEnabled,
 			hitPreset = ST.HitSoundPreset,
 			hitCustom = CustomHitSoundId,
 			hitVol = ST.HitSoundVolume,
+			hitS1 = { on = ST.HitSoundSlot1On, id = ST.HitSoundSlot1Id },
+			hitS2 = { on = ST.HitSoundSlot2On, id = ST.HitSoundSlot2Id },
+			hitS3 = { on = ST.HitSoundSlot3On, id = ST.HitSoundSlot3Id },
 			killHL = ST.KillHighlightEnabled,
 			killHLDur = ST.KillHighlightDuration,
 			killHLFade = ST.KillHighlightFade,
@@ -7745,6 +7946,22 @@ function applyConfig(data)
 		if type(data.gunSounds) == "table" then
 			for k, v in pairs(data.gunSounds) do CustomGunSoundIds[k] = v end
 		end
+		if data.gunSoundsOn ~= nil then ST.CustomGunSoundsEnabled = data.gunSoundsOn and true or false end
+		if data.gunOneForAll ~= nil then ST.GunSoundOneForAll = data.gunOneForAll and true or false end
+		if type(data.gunGlobalId) == "string" then ST.GunSoundGlobalId = data.gunGlobalId end
+		if type(data.gunVol) == "number" then ST.GunSoundVolume = data.gunVol end
+		if data.hitSound ~= nil then ST.HitSoundEnabled = data.hitSound and true or false end
+		if type(data.hitVol) == "number" then ST.HitSoundVolume = data.hitVol end
+		local function loadHitSlot(key, onKey, idKey)
+			local s = data[key]
+			if type(s) == "table" then
+				if s.on ~= nil then ST[onKey] = s.on and true or false end
+				if s.id ~= nil then ST[idKey] = tostring(s.id) end
+			end
+		end
+		loadHitSlot("hitS1", "HitSoundSlot1On", "HitSoundSlot1Id")
+		loadHitSlot("hitS2", "HitSoundSlot2On", "HitSoundSlot2Id")
+		loadHitSlot("hitS3", "HitSoundSlot3On", "HitSoundSlot3Id")
 		if type(data.keys) == "table" then
 			for k, v in pairs(data.keys) do
 				if Keys[k] ~= nil then Keys[k] = strToKeycode(v) end
@@ -8352,6 +8569,40 @@ buildFeaturePage(pages.Effects, "EFFECTS", {
 		detailSlider(d, 2, "Fade out (sec)", 0.05, 2, ST.KillHighlightFade or 0.4, 0.05, function(v) ST.KillHighlightFade = v end)
 		detailColor(d, 3, "Color", function() return ST.KillHighlightColor end, function(c) ST.KillHighlightColor = c end)
 		detailToggle(d, 4, "Sky pillar", ST.KillBeamEnabled ~= false, function(v) ST.KillBeamEnabled = v end)
+	end },
+	{ name = "Custom Gun Sounds", initial = false, getState = function() return ST.CustomGunSoundsEnabled end, onToggle = function(v)
+		ST.CustomGunSoundsEnabled = v
+	end, buildDetail = function(d)
+		detailToggle(d, 1, "One sound for all guns", ST.GunSoundOneForAll == true, function(v) ST.GunSoundOneForAll = v end)
+		detailSlider(d, 2, "Volume", 0, 2, ST.GunSoundVolume or 0.9, 0.05, function(v) ST.GunSoundVolume = v end)
+		detailTextBox(d, 3, "Global sound id (if one-for-all)", function() return ST.GunSoundGlobalId or "" end, function(v) ST.GunSoundGlobalId = tostring(v or "") end, "rbxassetid://...")
+		detailTextBox(d, 4, "Spas-12 id", function() return CustomGunSoundIds["Spas 12"] or "" end, function(v) CustomGunSoundIds["Spas 12"] = tostring(v or "") end)
+		detailTextBox(d, 5, "Remington id", function() return CustomGunSoundIds["Remington"] or "" end, function(v) CustomGunSoundIds["Remington"] = tostring(v or "") end)
+		detailTextBox(d, 6, "AK-47 id", function() return CustomGunSoundIds["AK47"] or "" end, function(v) CustomGunSoundIds["AK47"] = tostring(v or "") end)
+		detailTextBox(d, 7, "AR id", function() return CustomGunSoundIds["AR"] or "" end, function(v) CustomGunSoundIds["AR"] = tostring(v or "") end)
+		detailTextBox(d, 8, "P250 id", function() return CustomGunSoundIds["P250"] or "" end, function(v) CustomGunSoundIds["P250"] = tostring(v or "") end)
+		detailTextBox(d, 9, "Deagle id", function() return CustomGunSoundIds["Deagle"] or "" end, function(v) CustomGunSoundIds["Deagle"] = tostring(v or "") end)
+		local hint = new("TextLabel", {
+			Text = "LOCAL only. Vanilla gun sounds muted (Volume=0/Stop, no Destroy). Paste rbxassetid or URL per gun.",
+			Font = Enum.Font.Gotham, TextSize = 11, TextColor3 = Theme.Dim, TextWrapped = true,
+			BackgroundTransparency = 1, Size = UDim2.new(1, -16, 0, 36), LayoutOrder = 20, Parent = d,
+		})
+	end },
+	{ name = "Hit Sounds", initial = false, getState = function() return ST.HitSoundEnabled end, onToggle = function(v)
+		ST.HitSoundEnabled = v
+	end, buildDetail = function(d)
+		detailSlider(d, 1, "Volume", 0, 2, ST.HitSoundVolume or 0.9, 0.05, function(v) ST.HitSoundVolume = v end)
+		detailToggle(d, 2, "Slot 1 enabled", ST.HitSoundSlot1On ~= false, function(v) ST.HitSoundSlot1On = v end)
+		detailTextBox(d, 3, "Slot 1 sound id", function() return ST.HitSoundSlot1Id or "" end, function(v) ST.HitSoundSlot1Id = tostring(v or "") end)
+		detailToggle(d, 4, "Slot 2 enabled", ST.HitSoundSlot2On == true, function(v) ST.HitSoundSlot2On = v end)
+		detailTextBox(d, 5, "Slot 2 sound id", function() return ST.HitSoundSlot2Id or "" end, function(v) ST.HitSoundSlot2Id = tostring(v or "") end)
+		detailToggle(d, 6, "Slot 3 enabled", ST.HitSoundSlot3On == true, function(v) ST.HitSoundSlot3On = v end)
+		detailTextBox(d, 7, "Slot 3 sound id", function() return ST.HitSoundSlot3Id or "" end, function(v) ST.HitSoundSlot3Id = tostring(v or "") end)
+		local hint = new("TextLabel", {
+			Text = "Defaults: 3 hit mp3 from skibidicll repo (random). Local only. Slot ids overridable.",
+			Font = Enum.Font.Gotham, TextSize = 11, TextColor3 = Theme.Dim, TextWrapped = true,
+			BackgroundTransparency = 1, Size = UDim2.new(1, -16, 0, 32), LayoutOrder = 20, Parent = d,
+		})
 	end },
 	{ name = "Foot Trails", desc = "Neon marks under feet while walking on ground.", initial = false, getState = function() return ST.FootTrailsEnabled end, onToggle = function(v) ST.FootTrailsEnabled = v end, buildDetail = function(d)
 		detailColor(d, 1, "Color", function() return ST.FootTrailColor or Color3.fromRGB(80, 200, 255) end, function(c) ST.FootTrailColor = c end)
