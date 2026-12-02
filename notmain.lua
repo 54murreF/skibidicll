@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v12.67-ej (local gun/hit sounds↔toggle sync, SKY out of Combat)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v12.68-ek (local gun/hit sounds↔toggle sync, SKY out of Combat)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -575,7 +575,7 @@ local SessionStartTime = os.clock()
 ST.Language = ST.Language or "en"
 local LANG = {
 	ru = {
-		suk_warn = "⚠ Для стабильного рега: RPS 6–8 · Delay 0.12–0.15 · Targets/tick = 1.\nСлишком высокий firerate → FX есть, урона нет.",
+		suk_warn = "⚡ Быстро: RPS 14–30 (почти мгновенно). Макс 60.\nОптимум урона: RPS 14–30 · Targets/tick 1 · Delay почти не влияет.\nВыше 40 — риск фантомов при пинге.",
 		lang = "Язык UI",
 		lang_val = "Русский",
 		profile_title = "П Р О Ф И Л Ь",
@@ -590,7 +590,7 @@ local LANG = {
 		profile_fps = "FPS",
 		profile_feat = "Модули",
 		profile_tip = "Совет",
-		profile_tip_body = "SUK: не гони firerate. Дальняк требует head-TP пуль.\nКонфиг сохраняется локально.",
+		profile_tip_body = "SUK: RPS 14–30 — лучший баланс скорости/урона.\nКонфиг сохраняется локально.",
 		profile_uid = "UserId",
 		profile_server = "Сервер",
 		-- feature titles
@@ -613,8 +613,8 @@ local LANG = {
 		t_wm = "Watermark",
 		-- descriptions: what it is + what it does
 		d_suk = "Автострельба по выбранным целям в голову.",
-		d_suk_rps = "Сколько выстрелов SUK делает в секунду.",
-		d_suk_delay = "Минимальная пауза между выстрелами SUK.",
+		d_suk_rps = "Выстрелов в секунду. 14–30 ≈ мгновенно; можно до 60.",
+		d_suk_delay = "Пауза между выстрелами (почти не нужна при высоком RPS).",
 		d_suk_targets = "Сколько целей обрабатывать за один тик (сейчас фактически 1).",
 		t_suk_tp = "SUK TP к цели",
 		d_suk_tp = "Постоянно телепортирует к ОДНОЙ выбранной цели.",
@@ -682,7 +682,7 @@ local LANG = {
 		hint_rmb = "ПКМ — настройки",
 	},
 	en = {
-		suk_warn = "⚠ For stable hitreg: RPS 6–8 · Delay 0.12–0.15 · Targets/tick = 1.\nToo high firerate → FX only, no damage.",
+		suk_warn = "⚡ Fast: RPS 14–30 (near instant). Max 60.\nBest damage: RPS 14–30 · Targets/tick 1 · Delay barely matters.\nAbove 40 — phantom risk on high ping.",
 		lang = "UI Language",
 		lang_val = "English",
 		profile_title = "P R O F I L E",
@@ -697,7 +697,7 @@ local LANG = {
 		profile_fps = "FPS",
 		profile_feat = "Modules",
 		profile_tip = "Tip",
-		profile_tip_body = "SUK: don't max firerate. Range needs head-TP bullets.\nConfig is saved locally.",
+		profile_tip_body = "SUK: RPS 14–30 is the sweet spot for speed + damage.\nConfig is saved locally.",
 		profile_uid = "UserId",
 		profile_server = "Server",
 		t_suk = "Enable SUK",
@@ -720,8 +720,8 @@ local LANG = {
 		t_grid = "Menu Grid BG",
 		t_wm = "Watermark Main",
 		d_suk = "Auto-fires at selected targets' heads.",
-		d_suk_rps = "How many SUK shots fire per second.",
-		d_suk_delay = "Minimum wait between SUK shots.",
+		d_suk_rps = "Shots per second. 14–30 ≈ near instant; up to 60.",
+		d_suk_delay = "Gap between shots (barely matters at high RPS).",
 		d_suk_targets = "Targets handled per tick (effectively 1 now).",
 		d_heal = "Teleports to the heal zone while enabled.",
 		d_heal_h = "Height above the heal zone when auto-porting.",
@@ -2255,9 +2255,11 @@ task.spawn(function()
 		elseif ST.reloadInProgress or ST._reloadRunning then
 			task.wait(0.05)
 		else
-			local rps = tonumber(ST.SUK_FIRERATE_RPS) or 12
-			local delay = tonumber(ST.SUK_FireDelay) or 0.05
-			local waitT = math.max(0.02, math.max(1 / math.max(1, rps), delay))
+			-- interval from RPS only (delay is optional floor when higher than 1/rps)
+			local rps = math.clamp(tonumber(ST.SUK_FIRERATE_RPS) or 14, 1, 60)
+			local delay = tonumber(ST.SUK_FireDelay) or 0
+			local waitT = math.max(1 / rps, 0.01)
+			if delay and delay > waitT then waitT = delay end
 			-- optional: stick to ONE selected target (does not cycle all)
 			if ST.SUK_TPToTarget then
 				pcall(function()
@@ -5840,7 +5842,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v12.67-ej", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v12.68-ek", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(150, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -6828,7 +6830,7 @@ pages.Combat, "ATTACK", {
 			refreshHB()
 		end },
 		{ name = "No Recoil", initial = false, getState = function() return ST.NoRecoilEnabled end, onToggle = function(v) ST.NoRecoilEnabled = v end, buildDetail = nil },
-		{ name = "Firerate", initial = false, onToggle = function(v) end, buildDetail = function(d) detailSlider(d, 1, "RPS (1-30)", 1, 30, ST.SUK_FIRERATE_RPS, 1, function(v) ST.SUK_FIRERATE_RPS = v end); detailSlider(d, 2, "Fire Delay", 0.01, 0.5, ST.SUK_FireDelay, 0.01, function(v) ST.SUK_FireDelay = v end) end },
+		{ name = "Firerate", initial = false, onToggle = function(v) end, buildDetail = function(d) detailSlider(d, 1, "RPS (1-60)", 1, 60, ST.SUK_FIRERATE_RPS, 1, function(v) ST.SUK_FIRERATE_RPS = v end); detailSlider(d, 2, "Fire Delay", 0.01, 0.5, ST.SUK_FireDelay, 0.01, function(v) ST.SUK_FireDelay = v end) end },
 		{ name = "No Spread (Spas/Remington)", initial = false, getState = function() return ST.NoSpreadEnabled end, onToggle = function(v) ST.NoSpreadEnabled = v end, buildDetail = nil },
 		{ name = "Local Invis", initial = false, getState = function() return ST.LocalInvisEnabled end, onToggle = function(v)
 			SetLocalInvis(v)
@@ -6866,7 +6868,7 @@ function buildTarget()
 	})
 	table.insert(UI_LangHooks, function() if sukWarn and sukWarn.Parent then sukWarn.Text = L("suk_warn") end end)
 	y += 58
-	slider(scroll, y, L("t_suk_rps"), 1, 30, ST.SUK_FIRERATE_RPS, 1, function(v) ST.SUK_FIRERATE_RPS = v end, function() return ST.SUK_FIRERATE_RPS end, L("d_suk_rps")); y += 58
+	slider(scroll, y, L("t_suk_rps"), 1, 60, ST.SUK_FIRERATE_RPS, 1, function(v) ST.SUK_FIRERATE_RPS = v end, function() return ST.SUK_FIRERATE_RPS end, L("d_suk_rps")); y += 58
 	slider(scroll, y, L("t_suk_delay"), 0.01, 0.5, ST.SUK_FireDelay, 0.01, function(v) ST.SUK_FireDelay = v end, function() return ST.SUK_FireDelay end, L("d_suk_delay")); y += 58
 	slider(scroll, y, L("t_suk_targets"), 1, 16, ST.SUK_MaxPerTick, 1, function(v) ST.SUK_MaxPerTick = v end, function() return ST.SUK_MaxPerTick end, L("d_suk_targets")); y += 58
 	toggle(scroll, y, "SKY (PTP)", function(v) toggleSky(v) end, false, function() return ST.SkyEnabled == true end, "Save pos → TP/equip Spas → void → aim HEAD + multi-Hit. Off = return to saved pos. Target from list."); y += 54
@@ -7221,7 +7223,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v12.67-ej"
+	vBuild.Text = "v12.68-ek"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
