@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v12.76-es (local gun/hit sounds↔toggle sync, SKY out of Combat)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v12.78-eu (local gun/hit sounds↔toggle sync, SKY out of Combat)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -5884,7 +5884,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v12.76-es", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v12.78-eu", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(150, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -6043,53 +6043,163 @@ local sidebar = new("Frame", { Name = "Sidebar", Size = UDim2.fromOffset(150, DE
 UIRefs.sidebar = sidebar
 local pages, tabs = {}, {}
 local currentTab
-local contentFrame = new("Frame", { Name = "Content", Size = UDim2.new(1, -150, 1, -62), Position = UDim2.fromOffset(150, 62), BackgroundTransparency = 1, ZIndex = 3, Parent = window })
+local tabIndicator = new("Frame", {
+	Name = "TabIndicator",
+	Size = UDim2.new(1, -16, 0, 34),
+	Position = UDim2.fromOffset(8, 8),
+	BackgroundColor3 = Theme.TabOn,
+	BackgroundTransparency = 0.2,
+	BorderSizePixel = 0,
+	ZIndex = 1,
+	Parent = sidebar,
+}, { corner(10) })
+pcall(function()
+	local st = Instance.new("UIStroke")
+	st.Color = Theme.Accent
+	st.Thickness = 1
+	st.Transparency = 0.65
+	st.Parent = tabIndicator
+end)
+local contentFrame = new("Frame", {
+	Name = "Content",
+	Size = UDim2.new(1, -150, 1, -62),
+	Position = UDim2.fromOffset(150, 62),
+	BackgroundTransparency = 1,
+	ClipsDescendants = true,
+	ZIndex = 3,
+	Parent = window,
+})
 UIRefs.contentFrame = contentFrame
+
+-- liquid page crossfade token
+local tabAnimToken = 0
 
 function selectTab(name)
 	pcall(function() if closeDrawer then closeDrawer() end end)
+	if not pages[name] then return end
+	local prev = currentTab
+	if prev == name then
+		-- still refresh highlights
+	else
+		currentTab = name
+	end
 	currentTab = name
-	-- tabs highlight (soft tween only on buttons, NOT pages — pages are Frames, fade caused overlap)
+
+	-- sidebar highlight + sliding indicator
 	for n, tab in pairs(tabs) do
 		local on = (n == name)
 		if tab and typeof(tab.btn) == "Instance" then
 			pcall(function()
-				TweenService:Create(tab.btn, TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
-					BackgroundTransparency = on and 0 or 1
+				TweenService:Create(tab.btn, TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
+					BackgroundTransparency = on and 0.15 or 1,
 				}):Play()
 			end)
+			if on and tabIndicator and tab.btn then
+				pcall(function()
+					local targetY = tab.btn.Position.Y.Offset
+					local fullH, fullW = 34, -16 -- Size Y=34, X=1,-16
+					-- squash while traveling (liquid), then settle
+					local mid = TweenService:Create(tabIndicator, TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+						Size = UDim2.new(1, -28, 0, 24), -- narrower + shorter
+						Position = UDim2.new(0, 14, 0, targetY + 5),
+						BackgroundTransparency = 0.35,
+					})
+					mid:Play()
+					mid.Completed:Connect(function()
+						if currentTab ~= name then return end
+						TweenService:Create(tabIndicator, TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
+							Size = UDim2.new(1, -16, 0, 34),
+							Position = UDim2.new(0, 8, 0, targetY),
+							BackgroundColor3 = Theme.TabOn,
+							BackgroundTransparency = 0.2,
+						}):Play()
+					end)
+				end)
+			end
 		end
 		if tab and tab.setColor then pcall(tab.setColor, on and Theme.Accent or Theme.Dim) end
 		if tab and typeof(tab.lbl) == "Instance" then
-			pcall(function() tab.lbl.TextColor3 = on and Theme.Text or Theme.Dim end)
+			pcall(function()
+				TweenService:Create(tab.lbl, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+					TextColor3 = on and Theme.Text or Theme.Dim,
+				}):Play()
+			end)
 		end
 	end
-	-- exactly one page visible
-	for n, pg in pairs(pages) do
-		if typeof(pg) == "Instance" then
-			pg.Visible = (n == name)
+
+	-- liquid page transition (CanvasGroup fade + soft slide)
+	tabAnimToken += 1
+	local token = tabAnimToken
+	local incoming = pages[name]
+	local outgoing = (prev and prev ~= name) and pages[prev] or nil
+
+	if outgoing and outgoing ~= incoming and typeof(outgoing) == "Instance" then
+		pcall(function()
+			outgoing.Visible = true
+			if outgoing:IsA("CanvasGroup") then
+				TweenService:Create(outgoing, TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.In), {
+					GroupTransparency = 1,
+					Position = UDim2.new(0, -18, 0, 6),
+				}):Play()
+			else
+				outgoing.Visible = false
+			end
+		end)
+		task.delay(0.22, function()
+			if token ~= tabAnimToken then return end
 			pcall(function()
-				if pg:IsA("CanvasGroup") then pg.GroupTransparency = 0 end
+				if outgoing and outgoing ~= pages[currentTab] then
+					outgoing.Visible = false
+					outgoing.Position = UDim2.fromScale(0, 0)
+					if outgoing:IsA("CanvasGroup") then outgoing.GroupTransparency = 1 end
+				end
+			end)
+		end)
+	end
+
+	if typeof(incoming) == "Instance" then
+		pcall(function()
+			incoming.Visible = true
+			incoming.Position = UDim2.new(0, 22, 0, 10)
+			if incoming:IsA("CanvasGroup") then
+				incoming.GroupTransparency = 1
+				TweenService:Create(incoming, TweenInfo.new(0.32, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
+					GroupTransparency = 0,
+					Position = UDim2.fromScale(0, 0),
+				}):Play()
+			else
+				incoming.Position = UDim2.fromScale(0, 0)
+			end
+		end)
+	end
+
+	-- hide any other pages (safety)
+	for n, pg in pairs(pages) do
+		if typeof(pg) == "Instance" and n ~= name and n ~= prev then
+			pg.Visible = false
+			pcall(function()
+				if pg:IsA("CanvasGroup") then pg.GroupTransparency = 1 end
+				pg.Position = UDim2.fromScale(0, 0)
 			end)
 		end
 	end
 end
 
 for idx, name in ipairs(TAB_ORDER) do
-	local btn = new("TextButton", { Name = name, Text = "", AutoButtonColor = false, Size = UDim2.new(1, -16, 0, 34), Position = UDim2.fromOffset(8, 8 + (idx - 1) * 38), BackgroundColor3 = Theme.TabOn, BackgroundTransparency = 1, Parent = sidebar }, { corner(10) })
+	local btn = new("TextButton", { Name = name, Text = "", AutoButtonColor = false, Size = UDim2.new(1, -16, 0, 34), Position = UDim2.fromOffset(8, 8 + (idx - 1) * 38), BackgroundColor3 = Theme.TabOn, BackgroundTransparency = 1, ZIndex = 2, Parent = sidebar }, { corner(10) })
 	local iconFrame = new("Frame", { Size = UDim2.fromOffset(22, 22), AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 10, 0.5, 0), BackgroundTransparency = 1, Parent = btn })
 	local setColor = makeIcon(iconFrame, IconBuilders[name] or IconBuilders.Settings)
 	local tabKey = "tab_" .. name
 	local lbl = label({ Text = Lt(tabKey, name), Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.new(1, -48, 1, 0), Position = UDim2.fromOffset(36, 0), Parent = btn, LangKey = tabKey })
 	tabs[name] = { btn = btn, setColor = setColor, lbl = lbl }
-	pages[name] = new("Frame", { Name = name, Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Visible = false, Parent = contentFrame })
+	pages[name] = new("CanvasGroup", { Name = name, Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, GroupTransparency = 1, Visible = false, Parent = contentFrame })
 	local tabName = name
 	subscribeTheme(function() if currentTab == tabName then setColor(Theme.Accent) else setColor(Theme.Dim) end end)
 	btn.MouseButton1Click:Connect(function() selectTab(name) end)
 end
 
 -- Profile
-pages.Profile = new("Frame", { Name = "Profile", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Visible = false, Parent = contentFrame })
+pages.Profile = new("CanvasGroup", { Name = "Profile", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, GroupTransparency = 1, Visible = false, Parent = contentFrame })
 do
 	local card = new("TextButton", { Name = "ProfileCard", Text = "", AutoButtonColor = false, Size = UDim2.new(1, -16, 0, 56), Position = UDim2.new(0, 8, 1, -64), BackgroundColor3 = Theme.Row, Parent = sidebar }, { corner(12), stroke() })
 	local avatar = new("ImageLabel", { Size = UDim2.fromOffset(36, 36), Position = UDim2.fromOffset(10, 10), BackgroundColor3 = Theme.Off, Parent = card }, { round(), stroke() })
@@ -7265,7 +7375,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v12.76-es"
+	vBuild.Text = "v12.78-eu"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
