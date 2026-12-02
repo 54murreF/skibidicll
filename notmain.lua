@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v12.72-eo (local gun/hit sounds↔toggle sync, SKY out of Combat)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v12.76-es (local gun/hit sounds↔toggle sync, SKY out of Combat)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -262,6 +262,48 @@ local HitboxSelectedTargets = {}  -- multi-select: only these get hitbox expand
 
 local CustomKillSoundId = ""
 local CustomHitSoundId = ""
+-- Unload jingle from your repo (raw). Falls back to local file / UnloadSoundId.
+local UnloadSoundId = ""
+local UnloadSoundFile = "idi-na-kot.mp3"
+local UnloadSoundURL = "https://raw.githubusercontent.com/54murreF/skibidicll/main/idi-na-kot.mp3"
+local UnloadSoundReady = nil -- cached getcustomasset / SoundId
+
+local function resolveUnloadSound()
+	if UnloadSoundReady and UnloadSoundReady ~= "" then return UnloadSoundReady end
+	local sid = UnloadSoundId
+	pcall(function()
+		if (not sid or sid == "") and getcustomasset and isfile and UnloadSoundFile then
+			if isfile(UnloadSoundFile) then
+				sid = getcustomasset(UnloadSoundFile)
+			elseif isfile("workspace/" .. UnloadSoundFile) then
+				sid = getcustomasset("workspace/" .. UnloadSoundFile)
+			end
+		end
+	end)
+	pcall(function()
+		if (not sid or sid == "") and UnloadSoundURL and UnloadSoundURL ~= "" then
+			local body = game:HttpGet(UnloadSoundURL)
+			if type(body) == "string" and #body > 100 then
+				local path = UnloadSoundFile or "cll_unload.mp3"
+				if writefile then writefile(path, body) end
+				if getcustomasset and isfile and isfile(path) then
+					sid = getcustomasset(path)
+				else
+					sid = UnloadSoundURL
+				end
+			end
+		end
+	end)
+	if sid and sid ~= "" then
+		UnloadSoundReady = sid
+	end
+	return UnloadSoundReady
+end
+
+-- preload ASAP so Unload is instant
+task.spawn(function()
+	pcall(resolveUnloadSound)
+end)
 local HitSoundPresets = {
 	Click = "rbxasset://sounds/switch.wav",
 	Metal = "rbxasset://sounds/collide.wav",
@@ -5842,7 +5884,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v12.72-eo", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v12.76-es", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(150, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -7223,7 +7265,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v12.72-eo"
+	vBuild.Text = "v12.76-es"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
@@ -7533,6 +7575,44 @@ function buildSettings()
 	y = eggY + 48 + (ST.MenuMusicEnabled and 60 or 0)
 	leftScroll.CanvasSize = UDim2.fromOffset(0, math.max(y + 40, 900))
 	unhookBtn.MouseButton1Click:Connect(function()
+		if ST._unloading then return end
+		ST._unloading = true
+		pcall(function() unhookBtn.Text = "Unloading..." unhookBtn.Active = false end)
+		-- play unload sound, THEN tear everything down
+		pcall(function()
+			-- hard ceiling 4s — unload always continues
+			local hardDeadline = os.clock() + 4
+			local sid = resolveUnloadSound and resolveUnloadSound() or UnloadSoundReady
+			sid = (normalizeSoundId and normalizeSoundId(sid)) or sid
+			if sid and sid ~= "" then
+				local parent = game:GetService("SoundService")
+				local s = Instance.new("Sound")
+				s.Name = "CLL_UnloadSound"
+				s.SoundId = sid
+				s.Volume = 1
+				s.Looped = false
+				s.Parent = parent
+				-- brief load wait, never past hard deadline
+				while s.TimeLength <= 0 and os.clock() < hardDeadline - 0.2 do
+					task.wait(0.05)
+				end
+				if s.TimeLength > 0 or true then
+					pcall(function() s:Play() end)
+					local done = false
+					local conn
+					conn = s.Ended:Connect(function()
+						done = true
+						if conn then conn:Disconnect() end
+					end)
+					while not done and os.clock() < hardDeadline do
+						task.wait(0.05)
+					end
+				end
+				pcall(function() s:Stop(); s:Destroy() end)
+			end
+			-- wait remaining until 4s only if we started late? no — always exit by hardDeadline
+			while os.clock() < hardDeadline and false do task.wait(0.05) end
+		end)
 		ST.isUnloaded = true
 		pcall(function() if SetLocalInvis then SetLocalInvis(false) end end)
 		pcall(function() if LocalInvisCleanup then LocalInvisCleanup() end end)
@@ -9062,9 +9142,61 @@ local function wmMakeDraggable(wm)
 	end)
 end
 
-local function styleWatermarkPill(wm)
+local -- Glow registry: sibling frames under same parent, synced every frame (no lag, no layout break)
+local WMGlowRegistry = {} -- [wm] = glowFrame
+
+local function ensureWmGlow(wm)
+	if not wm or not wm.Parent then return nil end
+	local glow = WMGlowRegistry[wm]
+	if glow and glow.Parent then return glow end
+	-- kill legacy mis-parented glows
+	pcall(function()
+		local g2 = wm:FindFirstChild("CLL_WMGlow")
+		if g2 then g2:Destroy() end
+		local legacy = wm.Parent:FindFirstChild("CLL_WMGlow_" .. wm.Name)
+		if legacy and not WMGlowRegistry[wm] then legacy:Destroy() end
+	end)
+	glow = Instance.new("Frame")
+	glow.Name = "CLL_WMGlow_" .. wm.Name
+	glow.BackgroundColor3 = Theme.Accent
+	glow.BackgroundTransparency = 0.84
+	glow.BorderSizePixel = 0
+	glow.ZIndex = math.max(0, (wm.ZIndex or 1) - 1)
+	glow.Active = false
+	glow.Parent = wm.Parent
+	local gc = Instance.new("UICorner")
+	gc.CornerRadius = UDim.new(1, 0)
+	gc.Parent = glow
+	WMGlowRegistry[wm] = glow
+	wm.Destroying:Connect(function()
+		local g = WMGlowRegistry[wm]
+		WMGlowRegistry[wm] = nil
+		if g then pcall(function() g:Destroy() end) end
+	end)
+	return glow
+end
+
+local function syncWmGlow(wm)
+	if not wm or not wm.Parent then return end
+	local glow = ensureWmGlow(wm)
+	if not glow then return end
+	glow.BackgroundColor3 = Theme.Accent
+	glow.BackgroundTransparency = 0.84
+	glow.Visible = wm.Visible
+	-- Absolute* is screen-space; parent may be ScreenGui → use offset from parent's AbsolutePosition
+	local parent = wm.Parent
+	local gap = 5
+	local ap, asz = wm.AbsolutePosition, wm.AbsoluteSize
+	local pap = parent.AbsolutePosition
+	local x = ap.X - pap.X - gap
+	local y = ap.Y - pap.Y - gap
+	glow.Position = UDim2.fromOffset(math.floor(x + 0.5), math.floor(y + 0.5))
+	glow.Size = UDim2.fromOffset(math.max(1, math.ceil(asz.X + gap * 2)), math.max(1, math.ceil(asz.Y + gap * 2)))
+	glow.ZIndex = math.max(0, (wm.ZIndex or 1) - 1)
+end
+
+function styleWatermarkPill(wm)
 	if not wm then return end
-	-- clean dark pill only (no glow)
 	wm.BackgroundColor3 = Color3.fromRGB(16, 18, 24)
 	wm.BackgroundTransparency = 0.08
 	wm.ClipsDescendants = false
@@ -9076,16 +9208,27 @@ local function styleWatermarkPill(wm)
 	end
 	st.Color = Theme.Accent
 	st.Thickness = 1
-	st.Transparency = 0.45
-	-- destroy any leftover glow frames from older builds
-	pcall(function()
-		local parent = wm.Parent
-		if parent then
-			local g = parent:FindFirstChild("CLL_WMGlow_" .. wm.Name)
-			if g then g:Destroy() end
+	st.Transparency = 0.4
+	pcall(syncWmGlow, wm)
+end
+
+-- instant follow while dragging / resizing
+do
+	local conn
+	conn = RunService.RenderStepped:Connect(function()
+		if ST.isUnloaded then
+			if conn then conn:Disconnect() end
+			for wm, g in pairs(WMGlowRegistry) do
+				pcall(function() if g then g:Destroy() end end)
+			end
+			table.clear(WMGlowRegistry)
+			return
 		end
-		local g2 = wm:FindFirstChild("CLL_WMGlow")
-		if g2 then g2:Destroy() end
+		for wm, _ in pairs(WMGlowRegistry) do
+			if wm and wm.Parent then
+				pcall(syncWmGlow, wm)
+			end
+		end
 	end)
 end
 
