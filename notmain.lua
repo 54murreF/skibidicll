@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v12.62-ed (local gun/hit sounds↔toggle sync, SKY out of Combat)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v12.63-ef (local gun/hit sounds↔toggle sync, SKY out of Combat)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -529,6 +529,7 @@ local Keys = {
 	JumpPower = Enum.KeyCode.Unknown, Heal = Enum.KeyCode.Unknown, SilentAim = Enum.KeyCode.Unknown,
 	ChinaHat = Enum.KeyCode.Unknown, Wings = Enum.KeyCode.Unknown, AntiLag = Enum.KeyCode.Unknown,
 	Menu = Enum.KeyCode.RightShift, TeleportHeal = Enum.KeyCode.Unknown,
+	VRGrab = Enum.KeyCode.Q,
 	ReloadSpas = Enum.KeyCode.Unknown, TeleportCursor = Enum.KeyCode.Unknown,
 	MenuMusic = Enum.KeyCode.Unknown,
 	Sky = Enum.KeyCode.Unknown,
@@ -1034,8 +1035,11 @@ local Cosmetics = (function()
 					pt.Anchored = true
 					pt.CanCollide = false
 					pt.CanQuery = false
+					pt.CanTouch = false
 					pt.CastShadow = false
+					pt.Massless = true
 				end
+				pcall(function() model.WorldPivot = CFrame.new() end)
 				items[#items + 1] = { model = model, parts = parts, k = i }
 			end
 			return items
@@ -1067,10 +1071,11 @@ local Cosmetics = (function()
 			for _, w in ipairs(state.wings) do
 				local s = w.s
 				-- mount on shoulder blades / upper back, slight pitch, flap on roll
-				-- v2 mount: height WING_Y, yaw WING_YAW, depth from torso size
+				-- exact v2 mount (back of torso, yaw open, no pitch into body)
 				local WING_Y, WING_YAW = 0.35, 0.45
+				local back = (tor.Size.Z / 2) + 0.25
 				local base = tor.CFrame
-					* CFrame.new(s * 0.35, WING_Y, (tor.Size.Z / 2) + 0.1)
+					* CFrame.new(s * 0.35, WING_Y, back)
 					* CFrame.Angles(0, -s * WING_YAW, 0)
 					* CFrame.Angles(0, 0, s * flap)
 				for _, it in ipairs(w.items) do
@@ -1555,6 +1560,48 @@ function GetTargets()
         addNPCs()
     end
     return targets
+end
+
+
+-- VR grab: NO VR-target list required — nearest living char in range, else empty Grabmove
+local function CLL_VRGrabFire()
+	if not ST.VREnabled then return end
+	if not SwingRemote or not SwingRemote.Parent then
+		pcall(function()
+			local r = ReplicatedStorage:FindFirstChild("Remotes")
+			SwingRemote = r and r:FindFirstChild("Swing")
+		end)
+	end
+	if not SwingRemote then return end
+	if os.clock() - (_G.CLL_GrabMirrorAt or 0) < 0.12 then return end
+	_G.CLL_GrabMirrorAt = os.clock()
+
+	local my = LocalPlayer.Character
+	local root = my and my:FindFirstChild("HumanoidRootPart")
+	local victim, best = nil, 22
+	if root then
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr ~= LocalPlayer and plr.Character then
+				local hrp = plr.Character:FindFirstChild("HumanoidRootPart") or plr.Character:FindFirstChild("Head")
+				local hum = plr.Character:FindFirstChildOfClass("Humanoid")
+				if hrp and hum and hum.Health > 0 then
+					local d = (hrp.Position - root.Position).Magnitude
+					if d < best then
+						best, victim = d, plr.Character
+					end
+				end
+			end
+		end
+	end
+	pcall(function()
+		if victim then
+			SwingRemote:FireServer("Grabmove", "RIGHT_ARM", victim)
+			SwingRemote:FireServer("Grabmove", "LEFT_ARM", victim)
+		else
+			SwingRemote:FireServer("Grabmove", "RIGHT_ARM")
+			SwingRemote:FireServer("Grabmove", "LEFT_ARM")
+		end
+	end)
 end
 
 function GetVRTargets()
@@ -4044,57 +4091,15 @@ function setVREnabled(on, fromUser)
 end
 
 
--- VR Grab (Q/G) — same as old ComboQ / VRGrab: Grabmove only, NEVER teleport self to target
+-- G secondary grab (same as VRGrab, no target list)
 UIS.InputBegan:Connect(function(input, _)
 	if ST.isUnloaded or ST.isBinding then return end
 	if UIS:GetFocusedTextBox() then return end
-	local code = input.KeyCode
-	local isQ = (code == Enum.KeyCode.Q or code == Enum.KeyCode.ButtonB)
-	local isG = (code == Enum.KeyCode.G or code == Enum.KeyCode.ButtonY)
-	if not isQ and not isG then return end
-	-- grab only while VR is on
 	if not ST.VREnabled then return end
-	if os.clock() - (_G.CLL_GrabMirrorAt or 0) < 0.12 then return end
-
-	local char = LocalPlayer.Character
-	if not char then return end
-	local hum = char:FindFirstChildOfClass("Humanoid")
-	if not hum or hum.Health <= 0 then return end
-	if char:GetAttribute("Downed") or char:GetAttribute("Ragdoll") then return end
-
-	if not SwingRemote or not SwingRemote.Parent then
-		pcall(function()
-			local r = ReplicatedStorage:FindFirstChild("Remotes")
-			SwingRemote = r and (r:FindFirstChild("Swing") or r:FindFirstChild("swing"))
-		end)
-	end
-	if not SwingRemote then return end
-
-	-- exactly like old ComboQ: targets[1] from VR list, else SUK GetTargets — no nearest scan, no self TP
-	local targets = {}
-	pcall(function()
-		targets = (GetVRTargets and GetVRTargets()) or {}
-	end)
-	if #targets == 0 then
-		pcall(function()
-			targets = (GetTargets and GetTargets()) or {}
-		end)
-	end
-	local victim = targets[1] and targets[1].char or nil
-
-	_G.CLL_GrabMirrorAt = os.clock()
-	pcall(function()
-		if victim then
-			SwingRemote:FireServer("Grabmove", "RIGHT_ARM", victim)
-			SwingRemote:FireServer("Grabmove", "LEFT_ARM", victim)
-		else
-			SwingRemote:FireServer("Grabmove", "RIGHT_ARM")
-			SwingRemote:FireServer("Grabmove", "LEFT_ARM")
-		end
-	end)
-	if CLL_Notify then
-		CLL_Notify("VR Grab", victim and "targets[1]" or "empty")
-	end
+	local code = input.KeyCode
+	if Keys.VRGrab and Keys.VRGrab ~= Enum.KeyCode.Unknown and code == Keys.VRGrab then return end
+	if code ~= Enum.KeyCode.G and code ~= Enum.KeyCode.ButtonY then return end
+	pcall(CLL_VRGrabFire)
 end)
 
 -- VR swing input: start fist animation (no Grabmove)
@@ -5731,7 +5736,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v12.62-ed", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v12.63-ef", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(150, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -6814,7 +6819,7 @@ function buildKeybinds()
 		{ "Menu", "Menu" }, { "SUK", "SUK" }, { "No Recoil", "NoRecoil" }, { "Anti-CC", "AntiCC" },
 		{ "ESP", "ESP" }, { "Hitbox", "Hitbox" }, { "Fly", "Fly" }, { "Walk Speed", "WalkSpeed" }, { "Jump Power", "JumpPower" },
 		{ "Heal", "Heal" }, { "Silent Aim", "SilentAim" }, { "China Hat", "ChinaHat" }, { "Wings", "Wings" }, { "Anti-Lag", "AntiLag" }, { "Spin", "Spin" },
-        { "Teleport Heal", "TeleportHeal" }, { "Teleport Cursor", "TeleportCursor" }, { "Combo", "Combo" }, { "Reload Spas", "ReloadSpas" },
+        { "Teleport Heal", "TeleportHeal" }, { "VR Grab", "VRGrab" }, { "Teleport Cursor", "TeleportCursor" }, { "Reload Spas", "ReloadSpas" },
 		{ "???", "MenuMusic" }, { "SKY", "Sky" }, { "Local Invis", "LocalInvis" },
 	}
 	for i, item in ipairs(bindRows) do
@@ -7071,7 +7076,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v12.62-ed"
+	vBuild.Text = "v12.63-ef"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
@@ -9356,6 +9361,8 @@ if pressed(Keys.SUK) then
 		SyncAllToggles()
 	elseif pressed(Keys.TeleportHeal) then
 		pcall(TeleportToHeal)
+	elseif pressed(Keys.VRGrab) then
+		pcall(CLL_VRGrabFire)
 	elseif pressed(Keys.TeleportCursor) then
 		pcall(TeleportToCursor)
 	elseif pressed(Keys.ReloadSpas) then
