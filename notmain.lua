@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v12.71-en (local gun/hit sounds↔toggle sync, SKY out of Combat)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v12.72-eo (local gun/hit sounds↔toggle sync, SKY out of Combat)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -5842,7 +5842,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v12.71-en", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v12.72-eo", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(150, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -7223,7 +7223,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v12.71-en"
+	vBuild.Text = "v12.72-eo"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
@@ -9064,6 +9064,7 @@ end
 
 local function styleWatermarkPill(wm)
 	if not wm then return end
+	-- clean dark pill only (no glow)
 	wm.BackgroundColor3 = Color3.fromRGB(16, 18, 24)
 	wm.BackgroundTransparency = 0.08
 	wm.ClipsDescendants = false
@@ -9075,38 +9076,17 @@ local function styleWatermarkPill(wm)
 	end
 	st.Color = Theme.Accent
 	st.Thickness = 1
-	st.Transparency = 0.4
-	-- glow as sibling under same parent, synced to wm
-	local glow = wm:FindFirstChild("CLL_WMGlow")
-	-- glow is sibling, stored by name on parent
-	local parent = wm.Parent
-	if parent then
-		glow = parent:FindFirstChild("CLL_WMGlow_" .. wm.Name)
-		if not glow then
-			glow = Instance.new("Frame")
-			glow.Name = "CLL_WMGlow_" .. wm.Name
-			glow.BackgroundColor3 = Theme.Accent
-			glow.BackgroundTransparency = 0.85
-			glow.BorderSizePixel = 0
-			glow.ZIndex = math.max(0, (wm.ZIndex or 1) - 1)
-			glow.Parent = parent
-			local gc = Instance.new("UICorner")
-			gc.CornerRadius = UDim.new(1, 0)
-			gc.Parent = glow
+	st.Transparency = 0.45
+	-- destroy any leftover glow frames from older builds
+	pcall(function()
+		local parent = wm.Parent
+		if parent then
+			local g = parent:FindFirstChild("CLL_WMGlow_" .. wm.Name)
+			if g then g:Destroy() end
 		end
-		glow.BackgroundColor3 = Theme.Accent
-		glow.BackgroundTransparency = 0.85
-		-- approximate size/pos from Absolute* when available
-		task.defer(function()
-			pcall(function()
-				if not wm.Parent or not glow.Parent then return end
-				local ap, asz = wm.AbsolutePosition, wm.AbsoluteSize
-				local gap = 6
-				glow.Size = UDim2.fromOffset(asz.X + gap * 2, asz.Y + gap * 2)
-				glow.Position = UDim2.fromOffset(ap.X - gap, ap.Y - gap)
-			end)
-		end)
-	end
+		local g2 = wm:FindFirstChild("CLL_WMGlow")
+		if g2 then g2:Destroy() end
+	end)
 end
 
 function createWatermark(name, pos, width)
