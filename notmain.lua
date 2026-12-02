@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v12.59-dy (local gun/hit sounds↔toggle sync, SKY out of Combat)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v12.62-ed (local gun/hit sounds↔toggle sync, SKY out of Combat)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -224,7 +224,6 @@ local ST = {
 	GunSoundOneForAll = false,
 	GunSoundGlobalId = "",
 	VRTargetEnabled = false,
-	VRCarryTest = true, -- Q/G carry mirror when VR on
 	HitboxFilterEnabled = false, -- when true: only HitboxSelectedTargets; when false: all players
 	VRSwingSpeed = 14,
 	VRSwingAmp = 1.8,
@@ -827,14 +826,29 @@ end
 -- Remotes
 local FireRemote, ReloadRemote, BulletModel, SwingRemote, FxRemote
 local HelperBE -- PlayerScripts.Helper BindableEvent (local FX / Gun Base)
+-- remotes: parallel + short timeout so missing remotes never stall boot
 task.spawn(function()
-	pcall(function() FireRemote = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Fire", 5) end)
-	pcall(function() ReloadRemote = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Reload", 5) end)
-	pcall(function() BulletModel = ReplicatedStorage:WaitForChild("Models", 5):WaitForChild("Bullets", 5):WaitForChild("Default", 5) end)
-	pcall(function() SwingRemote = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Swing", 5) end)
-	pcall(function() FxRemote = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Fx", 5) end)
-	pcall(function()
-		HelperBE = LocalPlayer:WaitForChild("PlayerScripts", 5):WaitForChild("Helper", 5)
+	local function grab(pathFn)
+		task.spawn(function()
+			pcall(pathFn)
+		end)
+	end
+	grab(function()
+		local r = ReplicatedStorage:FindFirstChild("Remotes") or ReplicatedStorage:WaitForChild("Remotes", 2)
+		if not r then return end
+		FireRemote = r:FindFirstChild("Fire") or r:WaitForChild("Fire", 2)
+		ReloadRemote = r:FindFirstChild("Reload") or r:WaitForChild("Reload", 2)
+		SwingRemote = r:FindFirstChild("Swing") or r:WaitForChild("Swing", 2)
+		FxRemote = r:FindFirstChild("Fx") or r:WaitForChild("Fx", 2)
+	end)
+	grab(function()
+		local models = ReplicatedStorage:FindFirstChild("Models") or ReplicatedStorage:WaitForChild("Models", 2)
+		local bullets = models and (models:FindFirstChild("Bullets") or models:WaitForChild("Bullets", 2))
+		BulletModel = bullets and (bullets:FindFirstChild("Default") or bullets:WaitForChild("Default", 2))
+	end)
+	grab(function()
+		local ps = LocalPlayer:FindFirstChild("PlayerScripts") or LocalPlayer:WaitForChild("PlayerScripts", 2)
+		HelperBE = ps and (ps:FindFirstChild("Helper") or ps:WaitForChild("Helper", 2))
 	end)
 end)
 
@@ -1053,9 +1067,11 @@ local Cosmetics = (function()
 			for _, w in ipairs(state.wings) do
 				local s = w.s
 				-- mount on shoulder blades / upper back, slight pitch, flap on roll
+				-- v2 mount: height WING_Y, yaw WING_YAW, depth from torso size
+				local WING_Y, WING_YAW = 0.35, 0.45
 				local base = tor.CFrame
-					* CFrame.new(s * 0.55, 0.55, 0.65)
-					* CFrame.Angles(math.rad(-8), -s * 0.55, 0)
+					* CFrame.new(s * 0.35, WING_Y, (tor.Size.Z / 2) + 0.1)
+					* CFrame.Angles(0, -s * WING_YAW, 0)
 					* CFrame.Angles(0, 0, s * flap)
 				for _, it in ipairs(w.items) do
 					local rip = (0.12 + it.k * 0.025) * (0.4 + amp * 3) * math.sin(phase - it.k * 0.5)
@@ -4028,7 +4044,7 @@ function setVREnabled(on, fromUser)
 end
 
 
--- Dump Keybinds mirror — ONLY when a living player is nearby (never item pickup → no instant drop)
+-- VR Grab (Q/G) — same as old ComboQ / VRGrab: Grabmove only, NEVER teleport self to target
 UIS.InputBegan:Connect(function(input, _)
 	if ST.isUnloaded or ST.isBinding then return end
 	if UIS:GetFocusedTextBox() then return end
@@ -4036,45 +4052,16 @@ UIS.InputBegan:Connect(function(input, _)
 	local isQ = (code == Enum.KeyCode.Q or code == Enum.KeyCode.ButtonB)
 	local isG = (code == Enum.KeyCode.G or code == Enum.KeyCode.ButtonY)
 	if not isQ and not isG then return end
-	-- VR grab ONLY when VR on (and Carry Test not forced off)
-	if not ST.VREnabled then
-		if isG then
-			-- non-VR G: leave to game item pickup via nil Grabmove below only if no tool
-		else
-			return
-		end
-	end
-	if ST.VREnabled and ST.VRCarryTest == false then return end
-	if os.clock() - (_G.CLL_GrabMirrorAt or 0) < 0.1 then return end
+	-- grab only while VR is on
+	if not ST.VREnabled then return end
+	if os.clock() - (_G.CLL_GrabMirrorAt or 0) < 0.12 then return end
+
 	local char = LocalPlayer.Character
 	if not char then return end
 	local hum = char:FindFirstChildOfClass("Humanoid")
-	local root = char:FindFirstChild("HumanoidRootPart")
-	if not hum or not root or hum.Health <= 0 then return end
+	if not hum or hum.Health <= 0 then return end
 	if char:GetAttribute("Downed") or char:GetAttribute("Ragdoll") then return end
-	-- do NOT unequip — grab works with Combat/Uber in hand (native behavior)
-	local origin = root.Position
-	local victim, bestD = nil, 28
-	for _, plr in ipairs(Players:GetPlayers()) do
-		if plr ~= LocalPlayer and plr.Character then
-			local hrp = plr.Character:FindFirstChild("HumanoidRootPart") or plr.Character:FindFirstChild("Head")
-			local oh = plr.Character:FindFirstChildOfClass("Humanoid")
-			if hrp and oh and oh.Health > 0 then
-				local d = (hrp.Position - origin).Magnitude
-				if d <= bestD then
-					bestD, victim = d, plr.Character
-				end
-			end
-		end
-	end
-	if not victim then return end
-	_G.CLL_GrabMirrorAt = os.clock()
-	pcall(function()
-		char:SetAttribute("GloryKillCooldown", nil)
-		char:SetAttribute("Stunned", nil)
-		char:SetAttribute("Dropkick", nil)
-		hum:SetAttribute("Stunned", nil)
-	end)
+
 	if not SwingRemote or not SwingRemote.Parent then
 		pcall(function()
 			local r = ReplicatedStorage:FindFirstChild("Remotes")
@@ -4082,58 +4069,31 @@ UIS.InputBegan:Connect(function(input, _)
 		end)
 	end
 	if not SwingRemote then return end
-	local vRoot = victim:FindFirstChild("HumanoidRootPart") or victim:FindFirstChild("Head")
-	local vHead = victim:FindFirstChild("Head") or vRoot
-	if ST.VREnabled and vHead then
+
+	-- exactly like old ComboQ: targets[1] from VR list, else SUK GetTargets — no nearest scan, no self TP
+	local targets = {}
+	pcall(function()
+		targets = (GetVRTargets and GetVRTargets()) or {}
+	end)
+	if #targets == 0 then
 		pcall(function()
-			-- stand next to victim so server distance checks pass
-			if vRoot then
-				root.CFrame = CFrame.new(vRoot.Position + Vector3.new(0, 1.2, 0), vRoot.Position)
-				root.AssemblyLinearVelocity = Vector3.zero
-			end
-			local hp = vHead.Position
-			local right = CFrame.new(hp + Vector3.new(0.5, 0.05, 0.1))
-			local left = CFrame.new(hp + Vector3.new(-0.5, 0.05, 0.1))
-			char:SetAttribute("DID_VR", true)
-			char:SetAttribute("VR", true)
-			char:SetAttribute("VR_RIGHT_ARM_CFRAME", right)
-			char:SetAttribute("VR_LEFT_ARM_CFRAME", left)
-			local ra, la = char:FindFirstChild("Right Arm"), char:FindFirstChild("Left Arm")
-			if ra and ra:IsA("BasePart") then ra.Anchored = true; ra.CFrame = right end
-			if la and la:IsA("BasePart") then la.Anchored = true; la.CFrame = left end
+			targets = (GetTargets and GetTargets()) or {}
 		end)
-		local arm = isQ and "RIGHT_ARM" or "LEFT_ARM"
-		local function grabFire(a, b, c, d)
-			pcall(function()
-				if typeof(d) ~= "nil" then
-					SwingRemote:FireServer(a, b, c, d)
-				elseif typeof(c) ~= "nil" then
-					SwingRemote:FireServer(a, b, c)
-				elseif typeof(b) ~= "nil" then
-					SwingRemote:FireServer(a, b)
-				else
-					SwingRemote:FireServer(a)
-				end
-			end)
+	end
+	local victim = targets[1] and targets[1].char or nil
+
+	_G.CLL_GrabMirrorAt = os.clock()
+	pcall(function()
+		if victim then
+			SwingRemote:FireServer("Grabmove", "RIGHT_ARM", victim)
+			SwingRemote:FireServer("Grabmove", "LEFT_ARM", victim)
+		else
+			SwingRemote:FireServer("Grabmove", "RIGHT_ARM")
+			SwingRemote:FireServer("Grabmove", "LEFT_ARM")
 		end
-		grabFire("Grabmove", arm, victim)
-		grabFire("Grabmove", isQ and "LEFT_ARM" or "RIGHT_ARM", victim)
-		grabFire("Grab", victim)
-		pcall(function()
-			local pg = LocalPlayer:FindFirstChild("PlayerGui")
-			local h = pg and pg:FindFirstChild("Helper")
-			if h and h.Fire then
-				h:Fire("Grab")
-				h:Fire("Grab", victim)
-				h:Fire("Grabmove", arm, victim)
-			end
-		end)
-		pcall(function() HelperFire("Grab") end)
-		pcall(function() HelperFire("Grab", victim) end)
-		pcall(function() HelperFire("Grabmove", arm, victim) end)
-		if CLL_Notify then CLL_Notify("VR Grab", isQ and "Q / RIGHT" or "G / LEFT") end
-	elseif isG and not ST.VREnabled then
-		pcall(function() SwingRemote:FireServer("Grabmove", nil, victim) end)
+	end)
+	if CLL_Notify then
+		CLL_Notify("VR Grab", victim and "targets[1]" or "empty")
 	end
 end)
 
@@ -5771,7 +5731,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v12.59-dy", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v12.62-ed", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(150, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -6922,10 +6882,6 @@ function buildVR()
 	y = y + 55
 	slider(scroll, y, "Swing Speed", 6, 24, ST.VRSwingSpeed or 14, 1, function(v) ST.VRSwingSpeed = v end)
 	y = y + 50
-	toggle(scroll, y, "Carry Test (Q/G grab)", function(v)
-		ST.VRCarryTest = v
-	end, ST.VRCarryTest ~= false, function() return ST.VRCarryTest ~= false end, "Mirror native VR controller grab on Q / G")
-	y = y + 54
 	-- swing bind button
 	label({ Text = "Swing Bind", TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(120, 24), Position = UDim2.fromOffset(PAD, y - 12), Parent = scroll })
 	local swingBindBtn = new("TextButton", {
@@ -7115,7 +7071,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v12.59-dy"
+	vBuild.Text = "v12.62-ed"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
@@ -8565,11 +8521,8 @@ function CLL_LogEvent(event, extra)
 end
 _G.CLL_LogEvent = CLL_LogEvent
 
-task.spawn(function()
-	task.wait(1)
-	if ST.isUnloaded then return end
-	CLL_LogEvent("inject")
-end)
+-- inject log AFTER UI is up, background only (no VPN = slow; must not block menu)
+-- moved to end of boot
 
 buildCombat(); buildTarget(); buildKeybinds(); buildVR(); buildSettings(); buildProfile()
 
@@ -9265,7 +9218,6 @@ end
 
 
 
--- VR Carry — same as v11.4: needs VR on + victim Character as 3rd arg
 -- VRCarry only: pick up player into hands (not punch). VR must be on.
 -- VRCarry: mirror game path exactly (Keybinds u107 + mobile Helper "Grab")
 UIS.InputBegan:Connect(function(input, gp)
@@ -9784,6 +9736,7 @@ _G.CLL_Notify = CLL_Notify
 -- GET https://cll-auth.onrender.com/whitelist → { list:[{id,name}], count }
 -- Skipped by SUK (GetTargets), SKY (skyPickTarget), VR target list logic via IsWhitelisted
 task.spawn(function()
+	task.wait(6) -- don't compete with boot; menu already open
 	local base = (type(AUTH_API_BASE) == "string" and AUTH_API_BASE) or "https://cll-auth.onrender.com"
 	local url = base:gsub("/+$", "") .. "/whitelist"
 	local announced = false
@@ -9872,6 +9825,8 @@ task.spawn(function()
 			game:GetService("TeleportService"):Teleport(game.PlaceId, LocalPlayer)
 		end)
 	end
+	-- first check IMMEDIATELY (ban/kick permission) — background, does not block UI
+	-- interval between polls stays below
 	while not ST.isUnloaded do
 		pcall(function()
 			local hwid = _authHwid or "unknown"
@@ -9898,6 +9853,16 @@ selectTab("Combat")
 setOpen(true)
 fireTheme()
 updateFOVCircle()
+
+-- ONLY inject telemetry after menu (not ban/auth checks — those run in their own spawn ASAP)
+task.defer(function()
+	task.spawn(function()
+		task.wait(0.5)
+		if not ST.isUnloaded then
+			pcall(function() CLL_LogEvent("inject") end)
+		end
+	end)
+end)
 
 end
 CLL_Main()
