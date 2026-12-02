@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v12.66-ei (local gun/hit sounds↔toggle sync, SKY out of Combat)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v12.67-ej (local gun/hit sounds↔toggle sync, SKY out of Combat)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -3879,82 +3879,31 @@ local function showVRDeathNotice()
 end
 
 
-local function vrIsHeadAccessory(acc, char)
-	if not acc then return false end
-	local n = string.lower(acc.Name or "")
-	if n:find("hair") or n:find("hat") or n:find("head") or n:find("face") or n:find("glass")
-		or n:find("mask") or n:find("helm") or n:find("crown") or n:find("cap") or n:find("hood")
-		or n:find("bandana") or n:find("goggle") or n:find("visor") or n:find("beanie") then
-		return true
-	end
-	local atOk, at = pcall(function() return acc.AccessoryType end)
-	if atOk and at ~= nil then
-		if at == Enum.AccessoryType.Hat or at == Enum.AccessoryType.Hair or at == Enum.AccessoryType.Face
-			or at == Enum.AccessoryType.Eyebrow or at == Enum.AccessoryType.Eyelash
-			or at == Enum.AccessoryType.Unknown then
-			return true
-		end
-		-- body accessories stay visible
-		if at == Enum.AccessoryType.Shoulder or at == Enum.AccessoryType.Back
-			or at == Enum.AccessoryType.Waist or at == Enum.AccessoryType.Jacket
-			or at == Enum.AccessoryType.Shirt or at == Enum.AccessoryType.Pants
-			or at == Enum.AccessoryType.LeftShoe or at == Enum.AccessoryType.RightShoe then
-			return false
-		end
-	end
-	-- weld to Head?
-	local handle = acc:FindFirstChild("Handle")
-	local head = char and char:FindFirstChild("Head")
-	if handle and head then
-		for _, w in ipairs(handle:GetChildren()) do
-			if w:IsA("Weld") or w:IsA("WeldConstraint") or w:IsA("AccessoryWeld") or w:IsA("Motor6D") then
-				if w.Part0 == head or w.Part1 == head then return true end
-				local p0 = w.Part0 or w.Part1
-			end
-		end
-		-- proximity: handle near head
-		if (handle.Position - head.Position).Magnitude < 2.4 then return true end
-	end
-	return false
-end
-
+-- VR: force ALL accessories invisible locally (LocalTransparencyModifier survives game resets of Transparency)
 local function vrHideHeadAccessories(char, hide)
 	if not char then return end
 	pcall(function()
-		if hide then
-			for _, a in ipairs(char:GetChildren()) do
-				if a:IsA("Accessory") or a:IsA("Hat") then
-					if vrIsHeadAccessory(a, char) then
+		for _, a in ipairs(char:GetChildren()) do
+			if a:IsA("Accessory") or a:IsA("Hat") then
+				if hide then
 					a:SetAttribute("CLL_HiddenAcc", true)
 					for _, d in ipairs(a:GetDescendants()) do
 						if d:IsA("BasePart") then
-							if d:GetAttribute("CLL_AccTrans") == nil then
-								d:SetAttribute("CLL_AccTrans", d.Transparency)
-							end
-							d.Transparency = 1
 							d.LocalTransparencyModifier = 1
+							d.Transparency = 1
 						elseif d:IsA("Decal") or d:IsA("Texture") then
-							if d:GetAttribute("CLL_AccTrans") == nil then
-								d:SetAttribute("CLL_AccTrans", d.Transparency)
-							end
 							d.Transparency = 1
 						elseif d:IsA("ParticleEmitter") or d:IsA("Beam") or d:IsA("Trail") or d:IsA("Fire") or d:IsA("Smoke") then
 							d.Enabled = false
 						end
 					end
-					end
-				end
-			end
-		else
-			for _, a in ipairs(char:GetChildren()) do
-				if a:GetAttribute("CLL_HiddenAcc") then
+				elseif a:GetAttribute("CLL_HiddenAcc") then
 					a:SetAttribute("CLL_HiddenAcc", nil)
 					for _, d in ipairs(a:GetDescendants()) do
-						if d:IsA("BasePart") or d:IsA("Decal") or d:IsA("Texture") then
-							local tr = d:GetAttribute("CLL_AccTrans")
-							if typeof(tr) == "number" then d.Transparency = tr end
-							if d:IsA("BasePart") then d.LocalTransparencyModifier = 0 end
-							d:SetAttribute("CLL_AccTrans", nil)
+						if d:IsA("BasePart") then
+							d.LocalTransparencyModifier = 0
+						elseif d:IsA("Decal") or d:IsA("Texture") then
+							d.Transparency = 0
 						elseif d:IsA("ParticleEmitter") or d:IsA("Beam") or d:IsA("Trail") or d:IsA("Fire") or d:IsA("Smoke") then
 							d.Enabled = true
 						end
@@ -3965,15 +3914,32 @@ local function vrHideHeadAccessories(char, hide)
 	end)
 end
 
--- keep head hats invisible while VR stays on (late-loading accessories)
-task.spawn(function()
-	while not ST.isUnloaded do
-		if ST.VREnabled then
-			local c = LocalPlayer.Character
-			if c then pcall(vrHideHeadAccessories, c, true) end
+-- re-apply every frame-ish while VR is on + on new accessory
+do
+	local accConn = nil
+	task.spawn(function()
+		while not ST.isUnloaded do
+			if ST.VREnabled then
+				local c = LocalPlayer.Character
+				if c then
+					pcall(vrHideHeadAccessories, c, true)
+					if not accConn or accConn.Connected == false then
+						if accConn then pcall(function() accConn:Disconnect() end) end
+						accConn = c.ChildAdded:Connect(function(ch)
+							if ST.VREnabled and (ch:IsA("Accessory") or ch:IsA("Hat")) then
+								task.defer(function() pcall(vrHideHeadAccessories, c, true) end)
+							end
+						end)
+					end
+				end
+			else
+				if accConn then pcall(function() accConn:Disconnect() end); accConn = nil end
+			end
+			task.wait(0.2)
 		end
-		task.wait(0.75)
-	end
+	end)
+end
+
 end)
 
 
@@ -4061,6 +4027,12 @@ function setVREnabled(on, fromUser)
 		_G.CLL_VR_SPAWN_GRACE = os.clock() + 2.0
 		local char = LocalPlayer.Character
 		if char then
+			-- set DID_VR immediately so native/our grab path sees VR state
+			pcall(function()
+				char:SetAttribute("DID_VR", true)
+				char:SetAttribute("VR", true)
+			end)
+			pcall(vrHideHeadAccessories, char, true)
 			local r = char:FindFirstChild("HumanoidRootPart")
 			local stay = r and r.CFrame
 			task.defer(function()
@@ -4074,9 +4046,10 @@ function setVREnabled(on, fromUser)
 						rr.AssemblyAngularVelocity = Vector3.zero
 					end)
 				end
-				if live then pcall(vrInitCharacter, live, true); pcall(vrHideHeadAccessories, live, true) end
-				-- NO Grabmove on enable: dump shows Q/G fire Grabmove only on keypress.
-				-- Firing here always looked like a normal grab and broke native path.
+				if live then
+					pcall(vrInitCharacter, live, true)
+					pcall(vrHideHeadAccessories, live, true)
+				end
 			end)
 		end
 	else
@@ -4108,7 +4081,42 @@ function setVREnabled(on, fromUser)
 end
 
 
--- G is the game's native grab while VR is on. Do not fire Grabmove from here.
+-- Dump-exact grab while VR is on (game:GetService path uses VRService.VREnabled):
+--   Q / ButtonB  → Grabmove RIGHT_ARM
+--   G / ButtonY  → Grabmove LEFT_ARM
+-- Native client only fires these when VREnabled is true; we mirror so grab works
+-- even if the engine VREnabled hook misses a LocalScript.
+UIS.InputBegan:Connect(function(input, gp)
+	if gp or ST.isUnloaded or ST.isBinding then return end
+	if not ST.VREnabled then return end
+	if UIS:GetFocusedTextBox() then return end
+	local code = input.KeyCode
+	local arm = nil
+	if code == Enum.KeyCode.Q or code == Enum.KeyCode.ButtonB then
+		arm = "RIGHT_ARM"
+	elseif code == Enum.KeyCode.G or code == Enum.KeyCode.ButtonY then
+		arm = "LEFT_ARM"
+	else
+		return
+	end
+	local char = LocalPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not char or not hum or hum.Health <= 0 then return end
+	if hum.PlatformStand or hum.Sit then return end
+	if char:GetAttribute("Downed") or char:GetAttribute("Ragdoll") or char:GetAttribute("Stunned") then return end
+	if not SwingRemote or not SwingRemote.Parent then
+		pcall(function()
+			local r = ReplicatedStorage:FindFirstChild("Remotes")
+			SwingRemote = r and r:FindFirstChild("Swing")
+		end)
+	end
+	if not SwingRemote then return end
+	-- one arm only — firing both cancels native grab
+	pcall(function()
+		SwingRemote:FireServer("Grabmove", arm)
+	end)
+end)
+
 local VRSwingSide = 1
 local VRSwingActive = false
 local VRSwingPhase = 0
@@ -5834,7 +5842,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v12.66-ei", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v12.67-ej", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(150, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -7215,7 +7223,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v12.66-ei"
+	vBuild.Text = "v12.67-ej"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
