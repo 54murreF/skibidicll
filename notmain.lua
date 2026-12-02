@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v12.64-eg (local gun/hit sounds↔toggle sync, SKY out of Combat)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v12.66-ei (local gun/hit sounds↔toggle sync, SKY out of Combat)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -81,6 +81,7 @@ local ST = {
 	KillHighlightDuration = 0.55,
 	KillHighlightFade = 0.65,
 	KillHighlightColor = Color3.fromRGB(40, 160, 255),
+	KillEffectStyle = "All", -- Highlight | SkyPillar | Burst | Shockwave | All
 	KillBeamEnabled = true,
 	KillTriangleEnabled = false,
 	KillCrownEnabled = false,
@@ -1562,9 +1563,10 @@ function GetTargets()
 end
 
 
--- VR grab is native Q while DID_VR is on.
--- Old working path only primes it once on VR enable: Grabmove RIGHT_ARM, no victim.
--- Do not intercept Q/G and do not fire both arms — that cancels the game grab.
+-- Dump keybinds (native):
+--   Q → if VRService.VREnabled then Grabmove RIGHT_ARM else Kick
+--   G → Grabmove (LEFT_ARM if VR else nil)
+-- We must NOT FireServer Grabmove ourselves (especially not on VR enable).
 function GetVRTargets()
     local targets = {}
     for target, on in pairs(VRSelectedTargets) do
@@ -3877,33 +3879,69 @@ local function showVRDeathNotice()
 end
 
 
+local function vrIsHeadAccessory(acc, char)
+	if not acc then return false end
+	local n = string.lower(acc.Name or "")
+	if n:find("hair") or n:find("hat") or n:find("head") or n:find("face") or n:find("glass")
+		or n:find("mask") or n:find("helm") or n:find("crown") or n:find("cap") or n:find("hood")
+		or n:find("bandana") or n:find("goggle") or n:find("visor") or n:find("beanie") then
+		return true
+	end
+	local atOk, at = pcall(function() return acc.AccessoryType end)
+	if atOk and at ~= nil then
+		if at == Enum.AccessoryType.Hat or at == Enum.AccessoryType.Hair or at == Enum.AccessoryType.Face
+			or at == Enum.AccessoryType.Eyebrow or at == Enum.AccessoryType.Eyelash
+			or at == Enum.AccessoryType.Unknown then
+			return true
+		end
+		-- body accessories stay visible
+		if at == Enum.AccessoryType.Shoulder or at == Enum.AccessoryType.Back
+			or at == Enum.AccessoryType.Waist or at == Enum.AccessoryType.Jacket
+			or at == Enum.AccessoryType.Shirt or at == Enum.AccessoryType.Pants
+			or at == Enum.AccessoryType.LeftShoe or at == Enum.AccessoryType.RightShoe then
+			return false
+		end
+	end
+	-- weld to Head?
+	local handle = acc:FindFirstChild("Handle")
+	local head = char and char:FindFirstChild("Head")
+	if handle and head then
+		for _, w in ipairs(handle:GetChildren()) do
+			if w:IsA("Weld") or w:IsA("WeldConstraint") or w:IsA("AccessoryWeld") or w:IsA("Motor6D") then
+				if w.Part0 == head or w.Part1 == head then return true end
+				local p0 = w.Part0 or w.Part1
+			end
+		end
+		-- proximity: handle near head
+		if (handle.Position - head.Position).Magnitude < 2.4 then return true end
+	end
+	return false
+end
+
 local function vrHideHeadAccessories(char, hide)
 	if not char then return end
 	pcall(function()
 		if hide then
 			for _, a in ipairs(char:GetChildren()) do
 				if a:IsA("Accessory") or a:IsA("Hat") then
-					local handle = a:FindFirstChild("Handle")
-					-- only head-related
-					local at = a.AccessoryType
-					local isHead = true
-					pcall(function()
-						isHead = (at == Enum.AccessoryType.Hat or at == Enum.AccessoryType.Hair or at == Enum.AccessoryType.Face
-							or at == Enum.AccessoryType.Eyebrow or at == Enum.AccessoryType.Eyelash or at == Enum.AccessoryType.Unknown)
-					end)
-					local n = string.lower(a.Name)
-					if isHead or n:find("hair") or n:find("hat") or n:find("head") or n:find("face") or n:find("glass") or n:find("mask") then
-						a:SetAttribute("CLL_HiddenAcc", true)
-						for _, d in ipairs(a:GetDescendants()) do
-							if d:IsA("BasePart") then
+					if vrIsHeadAccessory(a, char) then
+					a:SetAttribute("CLL_HiddenAcc", true)
+					for _, d in ipairs(a:GetDescendants()) do
+						if d:IsA("BasePart") then
+							if d:GetAttribute("CLL_AccTrans") == nil then
 								d:SetAttribute("CLL_AccTrans", d.Transparency)
-								d.Transparency = 1
-								d.LocalTransparencyModifier = 1
-							elseif d:IsA("Decal") or d:IsA("Texture") then
-								d:SetAttribute("CLL_AccTrans", d.Transparency)
-								d.Transparency = 1
 							end
+							d.Transparency = 1
+							d.LocalTransparencyModifier = 1
+						elseif d:IsA("Decal") or d:IsA("Texture") then
+							if d:GetAttribute("CLL_AccTrans") == nil then
+								d:SetAttribute("CLL_AccTrans", d.Transparency)
+							end
+							d.Transparency = 1
+						elseif d:IsA("ParticleEmitter") or d:IsA("Beam") or d:IsA("Trail") or d:IsA("Fire") or d:IsA("Smoke") then
+							d.Enabled = false
 						end
+					end
 					end
 				end
 			end
@@ -3913,10 +3951,12 @@ local function vrHideHeadAccessories(char, hide)
 					a:SetAttribute("CLL_HiddenAcc", nil)
 					for _, d in ipairs(a:GetDescendants()) do
 						if d:IsA("BasePart") or d:IsA("Decal") or d:IsA("Texture") then
-							local t = d:GetAttribute("CLL_AccTrans")
-							if typeof(t) == "number" then d.Transparency = t end
+							local tr = d:GetAttribute("CLL_AccTrans")
+							if typeof(tr) == "number" then d.Transparency = tr end
 							if d:IsA("BasePart") then d.LocalTransparencyModifier = 0 end
 							d:SetAttribute("CLL_AccTrans", nil)
+						elseif d:IsA("ParticleEmitter") or d:IsA("Beam") or d:IsA("Trail") or d:IsA("Fire") or d:IsA("Smoke") then
+							d.Enabled = true
 						end
 					end
 				end
@@ -3924,6 +3964,17 @@ local function vrHideHeadAccessories(char, hide)
 		end
 	end)
 end
+
+-- keep head hats invisible while VR stays on (late-loading accessories)
+task.spawn(function()
+	while not ST.isUnloaded do
+		if ST.VREnabled then
+			local c = LocalPlayer.Character
+			if c then pcall(vrHideHeadAccessories, c, true) end
+		end
+		task.wait(0.75)
+	end
+end)
 
 
 --// ==================== VR ENABLED FORCE (53-style: ONLY VREnabled) ====================
@@ -3944,8 +3995,11 @@ do
 		end)
 		local oldIdx
 		oldIdx = hookmetamethod(game, "__index", function(self, key)
-			if key == "VREnabled" and ST.VREnabled and self == VRS then
-				return true
+			-- dump: game.VRService.VREnabled gates Q→RIGHT_ARM and G→LEFT_ARM Grabmove
+			if key == "VREnabled" and ST.VREnabled then
+				if self == VRS then return true end
+				local ok, cn = pcall(function() return self.ClassName end)
+				if ok and cn == "VRService" then return true end
 			end
 			-- only touch Mouse when we already have a cached ref (no GetMouse here)
 			if ST.SilentAimEnabled and cachedMouse and self == cachedMouse and typeof(_G.CLL_AimPos) == "Vector3" then
@@ -4021,16 +4075,8 @@ function setVREnabled(on, fromUser)
 					end)
 				end
 				if live then pcall(vrInitCharacter, live, true); pcall(vrHideHeadAccessories, live, true) end
-				-- old VR toggle: prime native grab once (RIGHT_ARM, no victim)
-				pcall(function()
-					if not SwingRemote or not SwingRemote.Parent then
-						local r = ReplicatedStorage:FindFirstChild("Remotes")
-						SwingRemote = r and r:FindFirstChild("Swing")
-					end
-					if SwingRemote then
-						SwingRemote:FireServer("Grabmove", "RIGHT_ARM")
-					end
-				end)
+				-- NO Grabmove on enable: dump shows Q/G fire Grabmove only on keypress.
+				-- Firing here always looked like a normal grab and broke native path.
 			end)
 		end
 	else
@@ -4797,124 +4843,216 @@ end)
 playKillHighlight = function(char)
 	if not ST.KillHighlightEnabled or not char or not char.Parent then return end
 	pcall(function()
+		local style = tostring(ST.KillEffectStyle or "All")
+		local wantHL = (style == "Highlight" or style == "All")
+		local wantPillar = (style == "SkyPillar" or style == "All") or (ST.KillBeamEnabled == true and style == "All")
+		if style == "SkyPillar" then wantPillar = true; wantHL = false end
+		if style == "Burst" then wantHL = true end
+		if style == "Shockwave" then wantHL = true end
+		-- compat: old KillBeamEnabled alone
+		if style == "All" then
+			wantPillar = true
+		end
+
 		local oldHl = char:FindFirstChild("CLL_KillHL")
 		if oldHl then oldHl:Destroy() end
-		local oldBeam = workspace:FindFirstChild("CLL_KillBeam_" .. tostring(char.Name))
-		if oldBeam then oldBeam:Destroy() end
+		local tag = tostring(char.Name or "x")
+		for _, n in ipairs({ "CLL_KillBeam_" .. tag, "CLL_KillBurst_" .. tag, "CLL_KillWave_" .. tag }) do
+			local o = workspace:FindFirstChild(n)
+			if o then o:Destroy() end
+		end
+
 		local col = ST.KillHighlightColor or Color3.fromRGB(40, 160, 255)
-		-- chams-style: AlwaysOnTop Highlight, soft fill + crisp outline, smooth fade
-		local hl = Instance.new("Highlight")
-		hl.Name = "CLL_KillHL"
-		hl.Adornee = char
-		hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-		hl.FillColor = col
-		hl.OutlineColor = Color3.new(
-			math.min(1, col.R * 1.15 + 0.08),
-			math.min(1, col.G * 1.15 + 0.08),
-			math.min(1, col.B * 1.15 + 0.08)
-		)
-		local fill0 = math.clamp(ESP_Config.ChamsFillTrans or 0.5, 0.15, 0.85)
-		local out0 = math.clamp(ESP_Config.ChamsOutlineTrans or 0, 0, 0.4)
-		hl.FillTransparency = math.max(0.05, fill0 - 0.25)
-		hl.OutlineTransparency = out0
-		hl.Parent = char
 		local hold = math.clamp(ST.KillHighlightDuration or 0.55, 0.05, 5)
 		local fade = math.clamp(ST.KillHighlightFade or 0.65, 0.05, 5)
-		-- vertical kill pillar (world-space, always up); toggle ST.KillBeamEnabled
-		if ST.KillBeamEnabled then
+		local life = hold + fade
+		local head = char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart")
+		local basePos = head and head.Position or char:GetPivot().Position
+
+		if wantHL then
+			local hl = Instance.new("Highlight")
+			hl.Name = "CLL_KillHL"
+			hl.Adornee = char
+			hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+			hl.FillColor = col
+			hl.OutlineColor = Color3.new(
+				math.min(1, col.R * 1.15 + 0.08),
+				math.min(1, col.G * 1.15 + 0.08),
+				math.min(1, col.B * 1.15 + 0.08)
+			)
+			local fill0 = math.clamp(ESP_Config.ChamsFillTrans or 0.5, 0.15, 0.85)
+			local out0 = math.clamp(ESP_Config.ChamsOutlineTrans or 0, 0, 0.4)
+			hl.FillTransparency = math.max(0.05, fill0 - 0.25)
+			hl.OutlineTransparency = out0
+			hl.Parent = char
+			task.delay(hold, function()
+				if not hl or not hl.Parent then return end
+				local t0 = os.clock()
+				local fillStart, outStart = hl.FillTransparency, hl.OutlineTransparency
+				local colStart = hl.FillColor
+				local colEnd = colStart:Lerp(Color3.new(1, 1, 1), 0.35)
+				local conn
+				conn = RunService.RenderStepped:Connect(function()
+					if not hl or not hl.Parent then if conn then conn:Disconnect() end; return end
+					local a = math.clamp((os.clock() - t0) / math.max(fade, 0.05), 0, 1)
+					local e = a * a * (3 - 2 * a)
+					hl.FillTransparency = fillStart + (1 - fillStart) * e
+					hl.OutlineTransparency = outStart + (1 - outStart) * math.clamp(e * 1.05, 0, 1)
+					hl.FillColor = colStart:Lerp(colEnd, e)
+					if a >= 1 then
+						conn:Disconnect()
+						pcall(function() hl:Destroy() end)
+					end
+				end)
+			end)
+		end
+
+		-- Sky pillar
+		if wantPillar or style == "SkyPillar" then
 			pcall(function()
-				local head = char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart")
-				if not head then return end
-				local base = head.Position
 				local pillar = Instance.new("Part")
-				pillar.Name = "CLL_KillBeam_" .. (char.Name or "x")
+				pillar.Name = "CLL_KillBeam_" .. tag
 				pillar.Anchored = true
 				pillar.CanCollide = false
 				pillar.CanQuery = false
 				pillar.CanTouch = false
 				pillar.Transparency = 1
 				pillar.Size = Vector3.new(0.1, 0.1, 0.1)
-				pillar.CFrame = CFrame.new(base) -- origin at body; attachments define pure +Y span
+				pillar.CFrame = CFrame.new(basePos)
 				pillar.Parent = workspace
 				local aBot = Instance.new("Attachment")
-				aBot.Name = "Bot"
 				aBot.Position = Vector3.new(0, 0, 0)
 				aBot.Parent = pillar
 				local aTop = Instance.new("Attachment")
-				aTop.Name = "Top"
-				aTop.Position = Vector3.new(0, 100, 0) -- pure vertical
+				aTop.Position = Vector3.new(0, 120, 0)
 				aTop.Parent = pillar
 				local beam = Instance.new("Beam")
 				beam.Attachment0 = aTop
 				beam.Attachment1 = aBot
-				beam.Color = ColorSequence.new(col)
-				beam.Width0 = 2.2
-				beam.Width1 = 0.25
+				beam.Color = ColorSequence.new({
+					ColorSequenceKeypoint.new(0, col),
+					ColorSequenceKeypoint.new(1, Color3.new(1, 1, 1)),
+				})
+				beam.Width0 = 3.2
+				beam.Width1 = 0.15
 				beam.FaceCamera = true
 				beam.LightEmission = 1
 				beam.LightInfluence = 0
-				beam.Segments = 10
-				beam.Transparency = NumberSequence.new({
-					NumberSequenceKeypoint.new(0, 0.05),
-					NumberSequenceKeypoint.new(1, 0.4),
-				})
+				beam.Segments = 12
 				beam.Parent = pillar
+				local light = Instance.new("PointLight")
+				light.Color = col
+				light.Brightness = 4
+				light.Range = 28
+				light.Parent = pillar
 				task.spawn(function()
 					local t0 = os.clock()
-					local life = hold + fade
 					while pillar.Parent and os.clock() - t0 < life do
 						local tr = math.clamp((os.clock() - t0) / life, 0, 1)
 						beam.Transparency = NumberSequence.new({
 							NumberSequenceKeypoint.new(0, tr),
 							NumberSequenceKeypoint.new(1, math.min(1, tr + 0.35)),
 						})
-						beam.Width0 = 2.2 * (1 - tr * 0.75)
+						beam.Width0 = 3.2 * (1 - tr * 0.8)
+						light.Brightness = 4 * (1 - tr)
 						task.wait(0.03)
 					end
 					pcall(function() pillar:Destroy() end)
 				end)
 			end)
 		end
-		-- settle pop to normal chams look over ~0.12s
-		task.spawn(function()
-			local t0 = os.clock()
-			while hl and hl.Parent do
-				local a = math.clamp((os.clock() - t0) / 0.12, 0, 1)
-				local e = a * a * (3 - 2 * a) -- smoothstep
-				hl.FillTransparency = math.max(0.05, fill0 - 0.25) + (fill0 - math.max(0.05, fill0 - 0.25)) * e
-				if a >= 1 then break end
-				task.wait()
-			end
-		end)
-		task.delay(hold, function()
-			if not hl or not hl.Parent then return end
-			local t0 = os.clock()
-			local fillStart = hl.FillTransparency
-			local outStart = hl.OutlineTransparency
-			local colStart = hl.FillColor
-			local colEnd = colStart:Lerp(Color3.new(1, 1, 1), 0.35)
-			local conn
-			conn = RunService.RenderStepped:Connect(function()
-				if not hl or not hl.Parent then
-					if conn then conn:Disconnect() end
-					return
-				end
-				local a = math.clamp((os.clock() - t0) / fade, 0, 1)
-				-- smooth ease-out cubic, then soft tail
-				local e = 1 - (1 - a) * (1 - a) * (1 - a)
-				e = e * e -- longer soft tail
-				hl.FillTransparency = fillStart + (1 - fillStart) * e
-				hl.OutlineTransparency = outStart + (1 - outStart) * math.clamp(e * 1.05, 0, 1)
-				hl.FillColor = colStart:Lerp(colEnd, e)
-				hl.OutlineColor = hl.OutlineColor:Lerp(Color3.new(1, 1, 1), e * 0.5)
-				if a >= 1 then
-					conn:Disconnect()
-					pcall(function() hl:Destroy() end)
-				end
+
+		-- Particle burst
+		if style == "Burst" or style == "All" then
+			pcall(function()
+				local anchor = Instance.new("Part")
+				anchor.Name = "CLL_KillBurst_" .. tag
+				anchor.Anchored = true
+				anchor.CanCollide = false
+				anchor.CanQuery = false
+				anchor.Transparency = 1
+				anchor.Size = Vector3.new(0.2, 0.2, 0.2)
+				anchor.CFrame = CFrame.new(basePos)
+				anchor.Parent = workspace
+				local att = Instance.new("Attachment")
+				att.Parent = anchor
+				local pe = Instance.new("ParticleEmitter")
+				pe.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+				pe.Color = ColorSequence.new(col)
+				pe.Size = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 0.9),
+					NumberSequenceKeypoint.new(1, 0.05),
+				})
+				pe.Transparency = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 0.1),
+					NumberSequenceKeypoint.new(1, 1),
+				})
+				pe.Lifetime = NumberRange.new(0.45, 0.9)
+				pe.Speed = NumberRange.new(8, 22)
+				pe.SpreadAngle = Vector2.new(180, 180)
+				pe.Acceleration = Vector3.new(0, -12, 0)
+				pe.LightEmission = 1
+				pe.Rate = 0
+				pe.Parent = att
+				pe:Emit(48)
+				local pe2 = Instance.new("ParticleEmitter")
+				pe2.Texture = "rbxasset://textures/particles/smoke_main.dds"
+				pe2.Color = ColorSequence.new(col)
+				pe2.Size = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 1.2),
+					NumberSequenceKeypoint.new(1, 3.5),
+				})
+				pe2.Transparency = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 0.35),
+					NumberSequenceKeypoint.new(1, 1),
+				})
+				pe2.Lifetime = NumberRange.new(0.5, 1.1)
+				pe2.Speed = NumberRange.new(2, 6)
+				pe2.SpreadAngle = Vector2.new(180, 180)
+				pe2.Rate = 0
+				pe2.LightEmission = 0.6
+				pe2.Parent = att
+				pe2:Emit(18)
+				task.delay(life + 0.2, function()
+					pcall(function() anchor:Destroy() end)
+				end)
 			end)
-		end)
+		end
+
+		-- Shockwave ring
+		if style == "Shockwave" or style == "All" then
+			pcall(function()
+				local ring = Instance.new("Part")
+				ring.Name = "CLL_KillWave_" .. tag
+				ring.Shape = Enum.PartType.Cylinder
+				ring.Anchored = true
+				ring.CanCollide = false
+				ring.CanQuery = false
+				ring.Material = Enum.Material.Neon
+				ring.Color = col
+				ring.Transparency = 0.25
+				ring.Size = Vector3.new(0.25, 1, 1)
+				-- cylinder axis is X; lay flat
+				ring.CFrame = CFrame.new(basePos) * CFrame.Angles(0, 0, math.rad(90))
+				ring.Parent = workspace
+				task.spawn(function()
+					local t0 = os.clock()
+					local dur = math.min(life, 0.85)
+					while ring.Parent and os.clock() - t0 < dur do
+						local a = math.clamp((os.clock() - t0) / dur, 0, 1)
+						local e = a * a * (3 - 2 * a)
+						local sc = 1 + e * 28
+						ring.Size = Vector3.new(0.25 * (1 - e * 0.7), sc, sc)
+						ring.Transparency = 0.25 + e * 0.75
+						task.wait()
+					end
+					pcall(function() ring:Destroy() end)
+				end)
+			end)
+		end
 	end)
 end
+
 
 onVictimDied = function(char)
 	-- any death, not only ours. corpses already flagged never flash
@@ -5696,7 +5834,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v12.64-eg", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v12.66-ei", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(150, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -6234,6 +6372,47 @@ function detailToggle(parent, order, text, initial, cb, desc)
 end
 
 local activeDrawer, activeDimmer = nil, nil
+function detailDropdown(parent, order, text, options, getValue, setValue)
+	-- options: { "Highlight", "SkyPillar", "Burst", "Shockwave", "All" }
+	local wrap = new("Frame", { Size = UDim2.new(1, -16, 0, 52), BackgroundTransparency = 1, LayoutOrder = order, Parent = parent })
+	label({ Text = text, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.new(1, 0, 0, 18), Position = UDim2.fromOffset(0, 0), Parent = wrap })
+	local cur = tostring((getValue and getValue()) or (options[1] or "All"))
+	local btn = new("TextButton", {
+		Text = cur, Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Theme.Text,
+		AutoButtonColor = false, Size = UDim2.new(1, 0, 0, 28), Position = UDim2.fromOffset(0, 22),
+		BackgroundColor3 = Theme.Row, Parent = wrap
+	}, { corner(8), stroke() })
+	local open = false
+	local listFrame = nil
+	local function close()
+		open = false
+		if listFrame then pcall(function() listFrame:Destroy() end); listFrame = nil end
+	end
+	btn.MouseButton1Click:Connect(function()
+		if open then close(); return end
+		open = true
+		listFrame = new("Frame", {
+			Size = UDim2.new(1, 0, 0, math.min(28 * #options, 140)),
+			Position = UDim2.fromOffset(0, 52),
+			BackgroundColor3 = Theme.Panel, ZIndex = 40, Parent = wrap
+		}, { corner(8), stroke(), new("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 2) }) })
+		for i, opt in ipairs(options) do
+			local b = new("TextButton", {
+				Text = opt, Font = Enum.Font.Gotham, TextSize = 12, TextColor3 = Theme.Text,
+				AutoButtonColor = false, Size = UDim2.new(1, -4, 0, 26), LayoutOrder = i,
+				BackgroundColor3 = (opt == cur) and Theme.Accent or Theme.Row, ZIndex = 41, Parent = listFrame
+			}, { corner(6) })
+			b.MouseButton1Click:Connect(function()
+				cur = opt
+				btn.Text = opt
+				pcall(setValue, opt)
+				close()
+			end)
+		end
+	end)
+end
+
+
 function closeDrawer()
 	local d, dim = activeDrawer, activeDimmer
 	activeDrawer, activeDimmer = nil, nil
@@ -7036,7 +7215,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v12.64-eg"
+	vBuild.Text = "v12.66-ei"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
@@ -7785,6 +7964,7 @@ pcall(function() if watermarkMain then watermarkMain:Destroy() end end)
 			killHLFade = ST.KillHighlightFade,
 			killHLColor = {ST.KillHighlightColor.R, ST.KillHighlightColor.G, ST.KillHighlightColor.B},
 			killBeam = ST.KillBeamEnabled ~= false,
+			killEffectStyle = ST.KillEffectStyle or "All",
 			friends = (function()
 				local a = {}
 				for id, name in pairs(FriendsList) do
@@ -7986,6 +8166,7 @@ function applyConfig(data)
 		if data.killHLFade then ST.KillHighlightFade = data.killHLFade end
 		if data.killHLColor then local c = arrToColor(data.killHLColor); if c then ST.KillHighlightColor = c end end
 		if data.killBeam ~= nil then ST.KillBeamEnabled = data.killBeam and true or false end
+		if data.killEffectStyle then ST.KillEffectStyle = tostring(data.killEffectStyle) end
 		if type(data.friends) == "table" then
 			table.clear(FriendsList)
 			for k, v in pairs(data.friends) do
@@ -8549,10 +8730,15 @@ buildFeaturePage(pages.Effects, "EFFECTS", {
 	end },
 	{ name = "Aim Visualizer", nameKey = "t_aimvis", descKey = "d_aimvis", initial = true, getState = function() return ST.TrueCrosshairEnabled end, onToggle = function(v) ST.TrueCrosshairEnabled = v; if aimDot then aimDot.Visible = v end; if aimRing then aimRing.Visible = v end end, buildDetail = nil },
 	{ name = "Kill Highlight", nameKey = "t_killhl", descKey = "d_killhl", initial = true, getState = function() return ST.KillHighlightEnabled end, onToggle = function(v) ST.KillHighlightEnabled = v end, buildDetail = function(d)
-		detailSlider(d, 1, "Hold (sec)", 0.1, 2, ST.KillHighlightDuration or 0.5, 0.05, function(v) ST.KillHighlightDuration = v end)
-		detailSlider(d, 2, "Fade out (sec)", 0.05, 2, ST.KillHighlightFade or 0.4, 0.05, function(v) ST.KillHighlightFade = v end)
-		detailColor(d, 3, "Color", function() return ST.KillHighlightColor end, function(c) ST.KillHighlightColor = c end)
-		detailToggle(d, 4, "Sky pillar", ST.KillBeamEnabled ~= false, function(v) ST.KillBeamEnabled = v end)
+		detailDropdown(d, 1, "Effect style", { "Highlight", "SkyPillar", "Burst", "Shockwave", "All" },
+			function() return ST.KillEffectStyle or "All" end,
+			function(v)
+				ST.KillEffectStyle = tostring(v or "All")
+				ST.KillBeamEnabled = (ST.KillEffectStyle == "SkyPillar" or ST.KillEffectStyle == "All")
+			end)
+		detailSlider(d, 2, "Hold (sec)", 0.1, 2, ST.KillHighlightDuration or 0.5, 0.05, function(v) ST.KillHighlightDuration = v end)
+		detailSlider(d, 3, "Fade out (sec)", 0.05, 2, ST.KillHighlightFade or 0.4, 0.05, function(v) ST.KillHighlightFade = v end)
+		detailColor(d, 4, "Color", function() return ST.KillHighlightColor end, function(c) ST.KillHighlightColor = c end)
 	end },
 	{ name = "Custom Gun Sounds", initial = false, getState = function() return ST.CustomGunSoundsEnabled end, onToggle = function(v)
 		ST.CustomGunSoundsEnabled = v
