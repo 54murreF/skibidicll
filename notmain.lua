@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v12.69-el (local gun/hit sounds↔toggle sync, SKY out of Combat)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v12.70-em (local gun/hit sounds↔toggle sync, SKY out of Combat)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -5842,7 +5842,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v12.69-el", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v12.70-em", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(150, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -7223,7 +7223,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v12.69-el"
+	vBuild.Text = "v12.70-em"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
@@ -9043,45 +9043,94 @@ rebuildMenuGrid = function()
 end
 
 
--- Soft accent glow + pill watermark (like status capsules)
+-- Pill watermarks: outer shell + inner row (glow must NOT be a UIListLayout child)
+local function wmMakeDraggable(wm)
+	local dragging, startPos, startMouse
+	wm.InputBegan:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.MouseButton1 then
+			dragging, startMouse, startPos = true, i.Position, wm.Position
+		end
+	end)
+	UIS.InputChanged:Connect(function(i)
+		if dragging and i.UserInputType == Enum.UserInputType.MouseMovement then
+			local d = i.Position - startMouse
+			wm.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+		end
+	end)
+	UIS.InputEnded:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.MouseButton1 then dragging = false end
+	end)
+end
+
 local function styleWatermarkPill(wm)
 	if not wm then return end
-	wm.BackgroundColor3 = Color3.fromRGB(18, 20, 26)
-	wm.BackgroundTransparency = 0.12
+	wm.BackgroundColor3 = Color3.fromRGB(16, 18, 24)
+	wm.BackgroundTransparency = 0.08
+	wm.ClipsDescendants = false
 	local st = wm:FindFirstChildOfClass("UIStroke")
-	if st then
-		st.Color = Theme.Accent
-		st.Thickness = 1
-		st.Transparency = 0.35
+	if not st then
+		st = Instance.new("UIStroke")
+		st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		st.Parent = wm
 	end
-	-- soft glow behind (accent, very transparent)
+	st.Color = Theme.Accent
+	st.Thickness = 1
+	st.Transparency = 0.4
+	-- glow as sibling under same parent, synced to wm
 	local glow = wm:FindFirstChild("CLL_WMGlow")
-	if not glow then
-		glow = Instance.new("Frame")
-		glow.Name = "CLL_WMGlow"
+	-- glow is sibling, stored by name on parent
+	local parent = wm.Parent
+	if parent then
+		glow = parent:FindFirstChild("CLL_WMGlow_" .. wm.Name)
+		if not glow then
+			glow = Instance.new("Frame")
+			glow.Name = "CLL_WMGlow_" .. wm.Name
+			glow.BackgroundColor3 = Theme.Accent
+			glow.BackgroundTransparency = 0.85
+			glow.BorderSizePixel = 0
+			glow.ZIndex = math.max(0, (wm.ZIndex or 1) - 1)
+			glow.Parent = parent
+			local gc = Instance.new("UICorner")
+			gc.CornerRadius = UDim.new(1, 0)
+			gc.Parent = glow
+		end
 		glow.BackgroundColor3 = Theme.Accent
-		glow.BackgroundTransparency = 0.82
-		glow.BorderSizePixel = 0
-		glow.ZIndex = math.max(0, (wm.ZIndex or 1) - 1)
-		glow.Parent = wm
-		local gc = Instance.new("UICorner")
-		gc.CornerRadius = UDim.new(1, 0)
-		gc.Parent = glow
+		glow.BackgroundTransparency = 0.85
+		-- approximate size/pos from Absolute* when available
+		task.defer(function()
+			pcall(function()
+				if not wm.Parent or not glow.Parent then return end
+				local ap, asz = wm.AbsolutePosition, wm.AbsoluteSize
+				local gap = 6
+				glow.Size = UDim2.fromOffset(asz.X + gap * 2, asz.Y + gap * 2)
+				glow.Position = UDim2.fromOffset(ap.X - gap, ap.Y - gap)
+			end)
+		end)
 	end
-	glow.Size = UDim2.new(1, 14, 1, 10)
-	glow.Position = UDim2.fromOffset(-7, -5)
-	glow.BackgroundColor3 = Theme.Accent
-	glow.BackgroundTransparency = 0.82
 end
 
 function createWatermark(name, pos, width)
 	local wm = new("Frame", {
-		Size = UDim2.fromOffset(width, 30), Position = pos,
-		BackgroundColor3 = Color3.fromRGB(18, 20, 26), BackgroundTransparency = 0.12,
-		AutomaticSize = Enum.AutomaticSize.X, ClipsDescendants = false, Parent = gui,
+		Name = "CLL_WM_" .. tostring(name),
+		Size = UDim2.fromOffset(width, 30),
+		Position = pos,
+		BackgroundColor3 = Color3.fromRGB(16, 18, 24),
+		BackgroundTransparency = 0.08,
+		BorderSizePixel = 0,
+		ClipsDescendants = false,
+		Parent = gui,
 	}, {
-		corner(15), -- pill
+		corner(15),
 		stroke(Theme.Accent, 1),
+	})
+	-- INNER row holds labels — layout won't see glow
+	local row = new("Frame", {
+		Name = "Row",
+		BackgroundTransparency = 1,
+		Size = UDim2.fromScale(1, 1),
+		AutomaticSize = Enum.AutomaticSize.X,
+		Parent = wm,
+	}, {
 		new("UIPadding", { PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12) }),
 		new("UIListLayout", {
 			FillDirection = Enum.FillDirection.Horizontal,
@@ -9091,20 +9140,30 @@ function createWatermark(name, pos, width)
 			SortOrder = Enum.SortOrder.LayoutOrder,
 		}),
 	})
+	-- size shell to row
+	row:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+		pcall(function()
+			local w = math.max(width, math.ceil(row.AbsoluteSize.X))
+			wm.Size = UDim2.fromOffset(w, 30)
+			styleWatermarkPill(wm)
+		end)
+	end)
+	wmMakeDraggable(wm)
 	pcall(styleWatermarkPill, wm)
-	local dragging, startPos, startMouse
-	wm.InputBegan:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 then dragging, startMouse, startPos = true, i.Position, wm.Position end end)
-	UIS.InputChanged:Connect(function(i) if dragging and i.UserInputType == Enum.UserInputType.MouseMovement then local d = i.Position - startMouse; wm.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y) end end)
-	UIS.InputEnded:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 then dragging = false end end)
+	wm._row = row
 	return wm
 end
 
+local function wmParent(wm)
+	return (wm and wm:FindFirstChild("Row")) or wm
+end
+
 watermarkMain = createWatermark("Main", UDim2.fromOffset(14, 70), 160)
-local wmLogo = label({ Text = "CLL", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Accent, AutomaticSize = Enum.AutomaticSize.X, Size = UDim2.fromOffset(0, 30), Parent = watermarkMain })
+local wmLogo = label({ Text = "CLL", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Accent, AutomaticSize = Enum.AutomaticSize.X, Size = UDim2.fromOffset(0, 30), Parent = wmParent(watermarkMain) })
 local wmName = label({
 	Text = (LocalPlayer.DisplayName or LocalPlayer.Name or "Player"),
 	Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Theme.Text,
-	AutomaticSize = Enum.AutomaticSize.X, Size = UDim2.fromOffset(0, 30), Parent = watermarkMain,
+	AutomaticSize = Enum.AutomaticSize.X, Size = UDim2.fromOffset(0, 30), Parent = wmParent(watermarkMain),
 })
 subscribeTheme(function()
 	pcall(function()
@@ -9123,18 +9182,24 @@ function wmSep(parent)
 		Parent = parent,
 	})
 end
-wmSep(watermarkMain)
-local fpsLbl = label({ Text = "-- FPS", Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Theme.Text, AutomaticSize = Enum.AutomaticSize.X, Size = UDim2.fromOffset(0, 30), Parent = watermarkMain })
-wmSep(watermarkMain)
-local pingLbl = label({ Text = "-- ms", Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Theme.Dim, AutomaticSize = Enum.AutomaticSize.X, Size = UDim2.fromOffset(0, 30), Parent = watermarkMain })
+wmSep(wmParent(watermarkMain))
+local fpsLbl = label({ Text = "-- FPS", Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Theme.Text, AutomaticSize = Enum.AutomaticSize.X, Size = UDim2.fromOffset(0, 30), Parent = wmParent(watermarkMain) })
+wmSep(wmParent(watermarkMain))
+local pingLbl = label({ Text = "-- ms", Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Theme.Dim, AutomaticSize = Enum.AutomaticSize.X, Size = UDim2.fromOffset(0, 30), Parent = wmParent(watermarkMain) })
 
 watermarkWorld = createWatermark("World", UDim2.fromOffset(14, 108), 100)
-local worldLbl = label({ Text = "Time: 00:00", Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Theme.Text, AutomaticSize = Enum.AutomaticSize.X, Size = UDim2.fromOffset(0, 30), Parent = watermarkWorld })
+local worldLbl = label({ Text = "Time: 00:00", Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Theme.Text, AutomaticSize = Enum.AutomaticSize.X, Size = UDim2.fromOffset(0, 30), Parent = wmParent(watermarkWorld) })
 
--- Binds: fixed padding + TextService size (no over-grow)
+-- Binds: single column text, TextService sizing, pill shell
 watermarkBinds = new("Frame", {
-	Size = UDim2.fromOffset(160, 30), Position = UDim2.fromOffset(14, 146),
-	BackgroundColor3 = Color3.fromRGB(18, 20, 26), BackgroundTransparency = 0.12, Parent = gui,
+	Name = "CLL_WM_Binds",
+	Size = UDim2.fromOffset(160, 30),
+	Position = UDim2.fromOffset(14, 146),
+	BackgroundColor3 = Color3.fromRGB(16, 18, 24),
+	BackgroundTransparency = 0.08,
+	BorderSizePixel = 0,
+	ClipsDescendants = false,
+	Parent = gui,
 }, {
 	corner(12),
 	stroke(Theme.Accent, 1),
@@ -9155,14 +9220,7 @@ local bindsLbl = label({
 	BackgroundTransparency = 1,
 	Parent = watermarkBinds,
 })
-
-do
-	local dragging, startPos, startMouse
-	watermarkBinds.InputBegan:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 then dragging, startMouse, startPos = true, i.Position, watermarkBinds.Position end end)
-	UIS.InputChanged:Connect(function(i) if dragging and i.UserInputType == Enum.UserInputType.MouseMovement then local d = i.Position - startMouse; watermarkBinds.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y) end end)
-	UIS.InputEnded:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 then dragging = false end end)
-end
-
+wmMakeDraggable(watermarkBinds)
 
 -- Ammo watermark (under cursor) — ClientAmmo of last held gun
 ST.WatermarkAmmoVisible = ST.WatermarkAmmoVisible ~= false
