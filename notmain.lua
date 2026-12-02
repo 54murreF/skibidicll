@@ -3940,8 +3940,6 @@ do
 	end)
 end
 
-end)
-
 
 --// ==================== VR ENABLED FORCE (53-style: ONLY VREnabled) ====================
 -- GetVRFocus / UserCFrameChanged fakes made CameraModule enter real-VR path and fight Scriptable cam.
