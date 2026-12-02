@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v12.63-ef (local gun/hit sounds↔toggle sync, SKY out of Combat)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v12.64-eg (local gun/hit sounds↔toggle sync, SKY out of Combat)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -529,7 +529,6 @@ local Keys = {
 	JumpPower = Enum.KeyCode.Unknown, Heal = Enum.KeyCode.Unknown, SilentAim = Enum.KeyCode.Unknown,
 	ChinaHat = Enum.KeyCode.Unknown, Wings = Enum.KeyCode.Unknown, AntiLag = Enum.KeyCode.Unknown,
 	Menu = Enum.KeyCode.RightShift, TeleportHeal = Enum.KeyCode.Unknown,
-	VRGrab = Enum.KeyCode.Q,
 	ReloadSpas = Enum.KeyCode.Unknown, TeleportCursor = Enum.KeyCode.Unknown,
 	MenuMusic = Enum.KeyCode.Unknown,
 	Sky = Enum.KeyCode.Unknown,
@@ -1563,47 +1562,9 @@ function GetTargets()
 end
 
 
--- VR grab: NO VR-target list required — nearest living char in range, else empty Grabmove
-local function CLL_VRGrabFire()
-	if not ST.VREnabled then return end
-	if not SwingRemote or not SwingRemote.Parent then
-		pcall(function()
-			local r = ReplicatedStorage:FindFirstChild("Remotes")
-			SwingRemote = r and r:FindFirstChild("Swing")
-		end)
-	end
-	if not SwingRemote then return end
-	if os.clock() - (_G.CLL_GrabMirrorAt or 0) < 0.12 then return end
-	_G.CLL_GrabMirrorAt = os.clock()
-
-	local my = LocalPlayer.Character
-	local root = my and my:FindFirstChild("HumanoidRootPart")
-	local victim, best = nil, 22
-	if root then
-		for _, plr in ipairs(Players:GetPlayers()) do
-			if plr ~= LocalPlayer and plr.Character then
-				local hrp = plr.Character:FindFirstChild("HumanoidRootPart") or plr.Character:FindFirstChild("Head")
-				local hum = plr.Character:FindFirstChildOfClass("Humanoid")
-				if hrp and hum and hum.Health > 0 then
-					local d = (hrp.Position - root.Position).Magnitude
-					if d < best then
-						best, victim = d, plr.Character
-					end
-				end
-			end
-		end
-	end
-	pcall(function()
-		if victim then
-			SwingRemote:FireServer("Grabmove", "RIGHT_ARM", victim)
-			SwingRemote:FireServer("Grabmove", "LEFT_ARM", victim)
-		else
-			SwingRemote:FireServer("Grabmove", "RIGHT_ARM")
-			SwingRemote:FireServer("Grabmove", "LEFT_ARM")
-		end
-	end)
-end
-
+-- VR grab is native Q while DID_VR is on.
+-- Old working path only primes it once on VR enable: Grabmove RIGHT_ARM, no victim.
+-- Do not intercept Q/G and do not fire both arms — that cancels the game grab.
 function GetVRTargets()
     local targets = {}
     for target, on in pairs(VRSelectedTargets) do
@@ -4060,6 +4021,16 @@ function setVREnabled(on, fromUser)
 					end)
 				end
 				if live then pcall(vrInitCharacter, live, true); pcall(vrHideHeadAccessories, live, true) end
+				-- old VR toggle: prime native grab once (RIGHT_ARM, no victim)
+				pcall(function()
+					if not SwingRemote or not SwingRemote.Parent then
+						local r = ReplicatedStorage:FindFirstChild("Remotes")
+						SwingRemote = r and r:FindFirstChild("Swing")
+					end
+					if SwingRemote then
+						SwingRemote:FireServer("Grabmove", "RIGHT_ARM")
+					end
+				end)
 			end)
 		end
 	else
@@ -4091,18 +4062,7 @@ function setVREnabled(on, fromUser)
 end
 
 
--- G secondary grab (same as VRGrab, no target list)
-UIS.InputBegan:Connect(function(input, _)
-	if ST.isUnloaded or ST.isBinding then return end
-	if UIS:GetFocusedTextBox() then return end
-	if not ST.VREnabled then return end
-	local code = input.KeyCode
-	if Keys.VRGrab and Keys.VRGrab ~= Enum.KeyCode.Unknown and code == Keys.VRGrab then return end
-	if code ~= Enum.KeyCode.G and code ~= Enum.KeyCode.ButtonY then return end
-	pcall(CLL_VRGrabFire)
-end)
-
--- VR swing input: start fist animation (no Grabmove)
+-- G is the game's native grab while VR is on. Do not fire Grabmove from here.
 local VRSwingSide = 1
 local VRSwingActive = false
 local VRSwingPhase = 0
@@ -5736,7 +5696,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v12.63-ef", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v12.64-eg", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(150, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -6819,7 +6779,7 @@ function buildKeybinds()
 		{ "Menu", "Menu" }, { "SUK", "SUK" }, { "No Recoil", "NoRecoil" }, { "Anti-CC", "AntiCC" },
 		{ "ESP", "ESP" }, { "Hitbox", "Hitbox" }, { "Fly", "Fly" }, { "Walk Speed", "WalkSpeed" }, { "Jump Power", "JumpPower" },
 		{ "Heal", "Heal" }, { "Silent Aim", "SilentAim" }, { "China Hat", "ChinaHat" }, { "Wings", "Wings" }, { "Anti-Lag", "AntiLag" }, { "Spin", "Spin" },
-        { "Teleport Heal", "TeleportHeal" }, { "VR Grab", "VRGrab" }, { "Teleport Cursor", "TeleportCursor" }, { "Reload Spas", "ReloadSpas" },
+        { "Teleport Heal", "TeleportHeal" }, { "Teleport Cursor", "TeleportCursor" }, { "Reload Spas", "ReloadSpas" },
 		{ "???", "MenuMusic" }, { "SKY", "Sky" }, { "Local Invis", "LocalInvis" },
 	}
 	for i, item in ipairs(bindRows) do
@@ -7076,7 +7036,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v12.63-ef"
+	vBuild.Text = "v12.64-eg"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
@@ -9361,8 +9321,6 @@ if pressed(Keys.SUK) then
 		SyncAllToggles()
 	elseif pressed(Keys.TeleportHeal) then
 		pcall(TeleportToHeal)
-	elseif pressed(Keys.VRGrab) then
-		pcall(CLL_VRGrabFire)
 	elseif pressed(Keys.TeleportCursor) then
 		pcall(TeleportToCursor)
 	elseif pressed(Keys.ReloadSpas) then
