@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v12.79-ev (local gun/hit sounds↔toggle sync, SKY out of Combat)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v12.80-ew (tab indicator + profile underlay fix)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -5884,7 +5884,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v12.79-ev", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v12.80-ew", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(150, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -6048,18 +6048,58 @@ local tabIndicator = new("Frame", {
 	Size = UDim2.new(1, -16, 0, 34),
 	Position = UDim2.fromOffset(8, 8),
 	BackgroundColor3 = Theme.TabOn,
-	BackgroundTransparency = 0.2,
+	BackgroundTransparency = 0.15,
 	BorderSizePixel = 0,
 	ZIndex = 1,
 	Parent = sidebar,
 }, { corner(10) })
+local tabIndicatorStroke = nil
 pcall(function()
-	local st = Instance.new("UIStroke")
-	st.Color = Theme.Accent
-	st.Thickness = 1
-	st.Transparency = 0.65
-	st.Parent = tabIndicator
+	tabIndicatorStroke = Instance.new("UIStroke")
+	tabIndicatorStroke.Name = "CLL_TabIndStroke"
+	tabIndicatorStroke.Color = Theme.Accent
+	tabIndicatorStroke.Thickness = 1.5
+	tabIndicatorStroke.Transparency = 0.15
+	tabIndicatorStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	tabIndicatorStroke.Parent = tabIndicator
 end)
+subscribeTheme(function()
+	pcall(function()
+		if tabIndicator then
+			tabIndicator.BackgroundColor3 = Theme.TabOn
+		end
+		if tabIndicatorStroke then
+			tabIndicatorStroke.Color = Theme.Accent
+			tabIndicatorStroke.Transparency = 0.15
+		end
+	end)
+end)
+
+-- resolve tab button Y inside sidebar (Profile uses Scale Y=1, Offset=-64)
+local function tabBtnLocalY(btn)
+	if not btn then return 8 end
+	local pos = btn.Position
+	if typeof(pos) == "UDim2" and pos.Y.Scale ~= 0 then
+		local parentH = (sidebar and sidebar.AbsoluteSize.Y) or 0
+		if parentH < 8 then
+			parentH = (DESIGN_H or 520) - 62
+		end
+		return pos.Y.Scale * parentH + pos.Y.Offset
+	end
+	return (typeof(pos) == "UDim2" and pos.Y.Offset) or 8
+end
+local function tabBtnLocalH(btn)
+	if not btn then return 34 end
+	local sz = btn.Size
+	if typeof(sz) == "UDim2" then
+		if sz.Y.Scale ~= 0 then
+			local parentH = (sidebar and sidebar.AbsoluteSize.Y) or ((DESIGN_H or 520) - 62)
+			return sz.Y.Scale * parentH + sz.Y.Offset
+		end
+		return sz.Y.Offset
+	end
+	return 34
+end
 local contentFrame = new("Frame", {
 	Name = "Content",
 	Size = UDim2.new(1, -150, 1, -62),
@@ -6085,34 +6125,47 @@ function selectTab(name)
 	end
 	currentTab = name
 
-	-- sidebar highlight + sliding indicator
+	-- sidebar highlight + sliding indicator (Profile uses Scale pos → resolve local Y)
 	for n, tab in pairs(tabs) do
 		local on = (n == name)
 		if tab and typeof(tab.btn) == "Instance" then
 			pcall(function()
-				TweenService:Create(tab.btn, TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
-					BackgroundTransparency = on and 0.15 or 1,
-				}):Play()
+				-- Profile card must stay visible (never Transparency=1)
+				if n == "Profile" then
+					TweenService:Create(tab.btn, TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
+						BackgroundTransparency = on and 0.05 or 0.2,
+					}):Play()
+				else
+					TweenService:Create(tab.btn, TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
+						BackgroundTransparency = on and 0.15 or 1,
+						BackgroundColor3 = Theme.TabOn,
+					}):Play()
+				end
 			end)
 			if on and tabIndicator and tab.btn then
 				pcall(function()
-					local targetY = tab.btn.Position.Y.Offset
-					local fullH, fullW = 34, -16 -- Size Y=34, X=1,-16
-					-- squash while traveling (liquid), then settle
-					local mid = TweenService:Create(tabIndicator, TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-						Size = UDim2.new(1, -28, 0, 24), -- narrower + shorter
+					local targetY = tabBtnLocalY(tab.btn)
+					local targetH = tabBtnLocalH(tab.btn)
+					-- squash while traveling, then settle to exact tab size/pos
+					local mid = TweenService:Create(tabIndicator, TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+						Size = UDim2.new(1, -28, 0, math.max(18, targetH - 10)),
 						Position = UDim2.new(0, 14, 0, targetY + 5),
 						BackgroundTransparency = 0.35,
+						BackgroundColor3 = Theme.TabOn,
 					})
 					mid:Play()
 					mid.Completed:Connect(function()
 						if currentTab ~= name then return end
-						TweenService:Create(tabIndicator, TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
-							Size = UDim2.new(1, -16, 0, 34),
+						TweenService:Create(tabIndicator, TweenInfo.new(0.16, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
+							Size = UDim2.new(1, -16, 0, targetH),
 							Position = UDim2.new(0, 8, 0, targetY),
 							BackgroundColor3 = Theme.TabOn,
-							BackgroundTransparency = 0.2,
+							BackgroundTransparency = 0.15,
 						}):Play()
+						if tabIndicatorStroke then
+							tabIndicatorStroke.Color = Theme.Accent
+							tabIndicatorStroke.Transparency = 0.15
+						end
 					end)
 				end)
 			end
@@ -7375,7 +7428,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v12.79-ev"
+	vBuild.Text = "v12.80-ew"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
