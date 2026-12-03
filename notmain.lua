@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v12.88-fe (namecall depth + gun cache; equip no overflow)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v12.89-ff (hard WL ferrum/aaaaaaaaa3545)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -253,6 +253,76 @@ local AnimPresets = {
 
 local FriendsList = {} -- [userId] = displayName string or true
 local Whitelist = {} -- [userId] = displayName — protected from SUK/VR target
+-- Hardcoded WL (always on even if API/config fails): ferrum
+local CLL_HARD_WL_NAMES = {
+	["aaaaaaaaa3545"] = "ferrum",
+	["ferrum"] = "ferrum",
+}
+local CLL_HARD_WL_IDS = {
+	-- filled by GetUserIdFromNameAsync; also keep known id if resolved
+}
+local function CLL_SeedHardWhitelist()
+	for name, label in pairs(CLL_HARD_WL_NAMES) do
+		pcall(function()
+			local id = Players:GetUserIdFromNameAsync(name)
+			if type(id) == "number" and id > 0 then
+				CLL_HARD_WL_IDS[id] = label or name
+				CLL_HARD_WL_IDS[tostring(id)] = label or name
+				Whitelist[id] = label or name
+				Whitelist[tostring(id)] = label or name
+			end
+		end)
+	end
+	-- live players in this server matching hard names
+	pcall(function()
+		for _, pl in ipairs(Players:GetPlayers()) do
+			local n = string.lower(tostring(pl.Name or ""))
+			local d = string.lower(tostring(pl.DisplayName or ""))
+			if CLL_HARD_WL_NAMES[n] or CLL_HARD_WL_NAMES[d] or n == "aaaaaaaaa3545" or d == "ferrum" then
+				Whitelist[pl.UserId] = "ferrum"
+				Whitelist[tostring(pl.UserId)] = "ferrum"
+				CLL_HARD_WL_IDS[pl.UserId] = "ferrum"
+			end
+		end
+	end)
+	_G.CLL_Whitelist = Whitelist
+end
+local function CLL_MergeHardWhitelist()
+	for id, label in pairs(CLL_HARD_WL_IDS) do
+		Whitelist[id] = label
+	end
+	for name, label in pairs(CLL_HARD_WL_NAMES) do
+		-- name keys never used by IsWhitelisted (id only); kept for IsA-name checks
+	end
+	pcall(function()
+		for _, pl in ipairs(Players:GetPlayers()) do
+			local n = string.lower(tostring(pl.Name or ""))
+			local d = string.lower(tostring(pl.DisplayName or ""))
+			if n == "aaaaaaaaa3545" or d == "ferrum" or CLL_HARD_WL_NAMES[n] or CLL_HARD_WL_NAMES[d] then
+				Whitelist[pl.UserId] = "ferrum"
+				Whitelist[tostring(pl.UserId)] = "ferrum"
+				CLL_HARD_WL_IDS[pl.UserId] = "ferrum"
+			end
+		end
+	end)
+	_G.CLL_Whitelist = Whitelist
+end
+task.spawn(function()
+	task.wait(0.5)
+	pcall(CLL_SeedHardWhitelist)
+	pcall(function()
+		Players.PlayerAdded:Connect(function(pl)
+			local n = string.lower(tostring(pl.Name or ""))
+			local d = string.lower(tostring(pl.DisplayName or ""))
+			if n == "aaaaaaaaa3545" or d == "ferrum" then
+				Whitelist[pl.UserId] = "ferrum"
+				Whitelist[tostring(pl.UserId)] = "ferrum"
+				CLL_HARD_WL_IDS[pl.UserId] = "ferrum"
+				_G.CLL_Whitelist = Whitelist
+			end
+		end)
+	end)
+end)
 
 local RefreshFriendsUI = nil -- set by Settings page
 local SelectedTargets = {}
@@ -1205,13 +1275,25 @@ function IsFriend(player)
 	return v ~= nil and v ~= false
 end
 function IsWhitelisted(playerOrId)
-	local uid = playerOrId
+	-- hard name check first (ferrum) — works even before id resolve / API
 	if typeof(playerOrId) == "Instance" then
 		if not playerOrId:IsA("Player") then return false end
-		uid = playerOrId.UserId
+		local n = string.lower(tostring(playerOrId.Name or ""))
+		local d = string.lower(tostring(playerOrId.DisplayName or ""))
+		if n == "aaaaaaaaa3545" or d == "ferrum" or CLL_HARD_WL_NAMES[n] or CLL_HARD_WL_NAMES[d] then
+			return true
+		end
+		local uid = tonumber(playerOrId.UserId)
+		if uid and (CLL_HARD_WL_IDS[uid] or CLL_HARD_WL_IDS[tostring(uid)]) then
+			return true
+		end
+		playerOrId = uid
 	end
-	uid = tonumber(uid)
+	local uid = tonumber(playerOrId)
 	if not uid then return false end
+	if CLL_HARD_WL_IDS[uid] or CLL_HARD_WL_IDS[tostring(uid)] then
+		return true
+	end
 	local w = Whitelist
 	if type(w) ~= "table" or next(w) == nil then
 		w = rawget(_G, "CLL_Whitelist")
@@ -5942,7 +6024,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v12.88-fe", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v12.89-ff", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(150, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -7552,7 +7634,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v12.88-fe"
+	vBuild.Text = "v12.89-ff"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
@@ -8574,6 +8656,7 @@ function applyConfig(data)
 					if id then Whitelist[id] = name or true end
 				end
 			end
+			pcall(CLL_MergeHardWhitelist)
 			if RefreshFriendsUI then pcall(RefreshFriendsUI) end
 		end
 		-- never auto-start freezers (user toggles after load)
@@ -10452,6 +10535,7 @@ task.spawn(function()
 				end
 			end
 			Whitelist = nextWL
+			pcall(CLL_MergeHardWhitelist)
 			_G.CLL_Whitelist = Whitelist
 			_sukTargetsCache = nil
 			_sukTargetsAt = 0
