@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v12.80-ew (tab indicator + profile underlay fix)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v12.82-ey (no mouse-hook reentry, lighter ESP/crosshair)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -3183,58 +3183,63 @@ ringStroke.Thickness = 1.2
 ringStroke.Transparency = 0.25
 Instance.new("UICorner", aimRing).CornerRadius = UDim.new(1, 0)
 
-RunService.RenderStepped:Connect(function()
-	if ST.isUnloaded or not ST.TrueCrosshairEnabled then
-		aimDot.Visible = false
-		aimRing.Visible = false
-		return
-	end
-	local cam = workspace.CurrentCamera
-	if not cam then return end
-	local char = LocalPlayer.Character
-	local tool = char and char:FindFirstChildOfClass("Tool")
-	local fp = tool and (tool:FindFirstChild("Firepoint", true) or (tool:FindFirstChild("Base") and tool.Base:FindFirstChild("Firepoint")))
-	local origin = (fp and fp.WorldPosition) or cam.CFrame.Position
-	local mouse = LocalPlayer:GetMouse()
-	local dir = (mouse.Hit.Position - origin)
-	if dir.Magnitude < 0.01 then
-		aimDot.Visible = false
-		aimRing.Visible = false
-		return
-	end
-	dir = dir.Unit
-	local params = RaycastParams.new()
-	params.FilterType = Enum.RaycastFilterType.Exclude
-	params.FilterDescendantsInstances = { char, cam, tool }
-	params.IgnoreWater = true
-	local result = workspace:Raycast(origin, dir * 2000, params)
-	local worldPos = result and result.Position or (origin + dir * 350)
-	local sp, onScreen = cam:WorldToViewportPoint(worldPos)
-	if onScreen and sp.Z > 0 then
-		aimDot.Visible = true
-		aimRing.Visible = true
-		local pos = UDim2.fromOffset(sp.X, sp.Y)
-		aimDot.Position = pos
-		aimRing.Position = pos
-		if result and result.Instance and result.Instance:FindFirstAncestorOfClass("Model") then
-			local m = result.Instance:FindFirstAncestorOfClass("Model")
-			local hum = m and m:FindFirstChildOfClass("Humanoid")
-			if hum and hum.Health > 0 then
-				aimDot.BackgroundColor3 = Color3.fromRGB(255, 60, 60)
-				ringStroke.Color = Color3.fromRGB(255, 60, 60)
-			else
-				aimDot.BackgroundColor3 = Color3.fromRGB(0, 255, 120)
-				ringStroke.Color = Color3.fromRGB(0, 255, 120)
-			end
-		else
-			aimDot.BackgroundColor3 = Color3.fromRGB(0, 255, 120)
-			ringStroke.Color = Color3.fromRGB(0, 255, 120)
+-- TrueCrosshair: NEVER use GetMouse/Hit (silent-aim __index re-entry → C stack overflow).
+-- Same feature: screen ray from cursor, color by hit humanoid.
+do
+	local _tcAcc = 0
+	local _tcParams = RaycastParams.new()
+	_tcParams.FilterType = Enum.RaycastFilterType.Exclude
+	_tcParams.IgnoreWater = true
+	RunService.RenderStepped:Connect(function(dt)
+		if ST.isUnloaded or not ST.TrueCrosshairEnabled then
+			aimDot.Visible = false
+			aimRing.Visible = false
+			return
 		end
-	else
-		aimDot.Visible = false
-		aimRing.Visible = false
-	end
-end)
+		-- ~30 Hz is enough for a crosshair (halves raycast cost, no visual loss)
+		_tcAcc = _tcAcc + (dt or 0.016)
+		if _tcAcc < 0.033 then return end
+		_tcAcc = 0
+		local cam = workspace.CurrentCamera
+		if not cam then return end
+		local char = LocalPlayer.Character
+		local tool = char and char:FindFirstChildOfClass("Tool")
+		local fp = tool and (tool:FindFirstChild("Firepoint", true) or (tool:FindFirstChild("Base") and tool.Base:FindFirstChild("Firepoint")))
+		local origin = (fp and (fp.WorldPosition or fp.Position)) or cam.CFrame.Position
+		local mp = UIS:GetMouseLocation()
+		local ray = cam:ViewportPointToRay(mp.X, mp.Y)
+		local dir = ray.Direction
+		if dir.Magnitude < 0.01 then
+			aimDot.Visible = false
+			aimRing.Visible = false
+			return
+		end
+		dir = dir.Unit
+		_tcParams.FilterDescendantsInstances = { char, cam, tool }
+		local result = workspace:Raycast(origin, dir * 2000, _tcParams)
+		local worldPos = result and result.Position or (origin + dir * 350)
+		local sp, onScreen = cam:WorldToViewportPoint(worldPos)
+		if onScreen and sp.Z > 0 then
+			aimDot.Visible = true
+			aimRing.Visible = true
+			local pos = UDim2.fromOffset(sp.X, sp.Y)
+			aimDot.Position = pos
+			aimRing.Position = pos
+			local red = false
+			if result and result.Instance then
+				local m = result.Instance:FindFirstAncestorOfClass("Model")
+				local hum = m and m:FindFirstChildOfClass("Humanoid")
+				red = hum and hum.Health > 0
+			end
+			local col = red and Color3.fromRGB(255, 60, 60) or Color3.fromRGB(0, 255, 120)
+			aimDot.BackgroundColor3 = col
+			ringStroke.Color = col
+		else
+			aimDot.Visible = false
+			aimRing.Visible = false
+		end
+	end)
+end
 
 --// ==================== ESP & HITBOX ====================
 function removeESP(player)
@@ -3266,8 +3271,13 @@ function createESP(player)
 	return data
 end
 
-RunService.RenderStepped:Connect(function()
+local _espAcc = 0
+RunService.RenderStepped:Connect(function(dt)
 	if ST.isUnloaded or (not ESP_Config.Enabled and not ST.HighlightChamsEnabled) then return end
+	-- ~30 Hz update: same ESP, half the UI work (menu hitch fix)
+	_espAcc = _espAcc + (dt or 0.016)
+	if _espAcc < 0.033 then return end
+	_espAcc = 0
 	if not ESPGui then ESPGui = Instance.new("ScreenGui", LocalPlayer:WaitForChild("PlayerGui")); ESPGui.Name = "CLL_ESP"; ESPGui.ResetOnSpawn = false; ESPGui.IgnoreGuiInset = true end
 	local cam = workspace.CurrentCamera
 	if not cam then return end
@@ -4002,30 +4012,49 @@ do
 			end)
 		end)
 		local oldIdx
+		local _idxGuard = false
+		-- gun cache: silentAimLocalGun() is NOT called inside __index (reentry risk)
+		local _gunOk, _gunAt = false, 0
+		task.spawn(function()
+			while not ST.isUnloaded do
+				if ST.SilentAimEnabled then
+					local ok, r = pcall(silentAimLocalGun)
+					_gunOk = ok and r and true or false
+					task.wait(0.05)
+				else
+					_gunOk = false
+					task.wait(0.15)
+				end
+			end
+		end)
 		oldIdx = hookmetamethod(game, "__index", function(self, key)
+			if _idxGuard then
+				return oldIdx(self, key)
+			end
 			-- dump: game.VRService.VREnabled gates Q→RIGHT_ARM and G→LEFT_ARM Grabmove
-			if key == "VREnabled" and ST.VREnabled then
-				if self == VRS then return true end
-				local ok, cn = pcall(function() return self.ClassName end)
-				if ok and cn == "VRService" then return true end
+			if key == "VREnabled" and ST.VREnabled and self == VRS then
+				return true
 			end
 			-- only touch Mouse when we already have a cached ref (no GetMouse here)
-			if ST.SilentAimEnabled and cachedMouse and self == cachedMouse and typeof(_G.CLL_AimPos) == "Vector3" then
+			if ST.SilentAimEnabled and _gunOk and cachedMouse and self == cachedMouse and typeof(_G.CLL_AimPos) == "Vector3" then
 				if key == "Hit" or key == "UnitRay" or key == "Target" then
-					-- gun check AFTER identity match so empty hands / combat never rewrite
-					if not silentAimLocalGun() then
-						return oldIdx(self, key)
-					end
-					if key == "Hit" then
-						return CFrame.new(_G.CLL_AimPos)
-					elseif key == "UnitRay" then
-						local origin = workspace.CurrentCamera and workspace.CurrentCamera.CFrame.Position or _G.CLL_AimPos
-						local dir = _G.CLL_AimPos - origin
-						if dir.Magnitude < 0.05 then dir = Vector3.new(0, 0, -1) else dir = dir.Unit end
-						return Ray.new(origin, dir * 5000)
-					elseif key == "Target" and typeof(_G.CLL_AimPart) == "Instance" and _G.CLL_AimPart.Parent then
-						return _G.CLL_AimPart
-					end
+					_idxGuard = true
+					local ok, ret = pcall(function()
+						if key == "Hit" then
+							return CFrame.new(_G.CLL_AimPos)
+						elseif key == "UnitRay" then
+							local origin = workspace.CurrentCamera and workspace.CurrentCamera.CFrame.Position or _G.CLL_AimPos
+							local dir = _G.CLL_AimPos - origin
+							if dir.Magnitude < 0.05 then dir = Vector3.new(0, 0, -1) else dir = dir.Unit end
+							return Ray.new(origin, dir * 5000)
+						elseif key == "Target" and typeof(_G.CLL_AimPart) == "Instance" and _G.CLL_AimPart.Parent then
+							return _G.CLL_AimPart
+						end
+						return nil
+					end)
+					_idxGuard = false
+					if ok and ret ~= nil then return ret end
+					return oldIdx(self, key)
 				end
 			end
 			return oldIdx(self, key)
@@ -5884,7 +5913,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v12.80-ew", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v12.82-ey", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(150, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -6742,18 +6771,29 @@ end
 
 
 -- ==================== LOCAL INVIS (classic FE: far void hop → seat weld → back to ground) ====================
+-- FE Local Invis (Goodsgamedr / Mohamedgugu seat method, fixed):
+-- 1) save CF  2) MoveTo far pad  3) weld invisible PART to torso  4) part.CFrame = saved
+-- Use Part NOT Seat — Seat forces Humanoid.Sit and rubber-bands you back / freezes walk.
 local LI = {
-	seat = nil,
+	pad = nil,
+	weld = nil,
 	groundCF = nil,
 	on = false,
+	conn = nil,
+	farPos = Vector3.new(-25.95, 400, 3537.55), -- same style as Fe-invisible-V2
 }
 
 local function LocalInvisCleanup()
-	for _, n in ipairs({"invischair", "CLL_LocalInvisSeat", "InvisBoxMethod2"}) do
+	if LI.conn then
+		pcall(function() LI.conn:Disconnect() end)
+		LI.conn = nil
+	end
+	for _, n in ipairs({"invischair", "CLL_LocalInvisSeat", "CLL_LocalInvisPad", "InvisBoxMethod2"}) do
 		local s = workspace:FindFirstChild(n)
 		if s then pcall(function() s:Destroy() end) end
 	end
-	LI.seat = nil
+	LI.pad = nil
+	LI.weld = nil
 end
 
 local function LI_SetTransparency(trans)
@@ -6761,7 +6801,12 @@ local function LI_SetTransparency(trans)
 	if not char then return end
 	for _, part in pairs(char:GetDescendants()) do
 		if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
-			pcall(function() part.Transparency = trans end)
+			-- LocalTransparencyModifier = client-only ghost (no gray mesh replication)
+			pcall(function()
+				part.LocalTransparencyModifier = trans
+			end)
+		elseif part:IsA("Decal") or part:IsA("Texture") then
+			pcall(function() part.LocalTransparencyModifier = trans end)
 		end
 	end
 end
@@ -6771,14 +6816,21 @@ local function SetLocalInvis(on)
 	ST.LocalInvisEnabled = on
 
 	if not on then
-		local _, _, root = getCharacterParts()
-		local stay = (root and root.CFrame) or LI.groundCF
+		-- stay where you ARE now (do not yank to enable CF)
+		local char, hum, root = getCharacterParts()
 		LocalInvisCleanup()
 		LI_SetTransparency(0)
-		if root and stay then
+		if hum then
 			pcall(function()
+				hum.Sit = false
+				hum.PlatformStand = false
+				hum:SetStateEnabled(Enum.HumanoidStateType.Seated, true)
+			end)
+		end
+		if root then
+			pcall(function()
+				root.Anchored = false
 				root.AssemblyLinearVelocity = Vector3.zero
-				root.CFrame = stay
 			end)
 		end
 		LI.groundCF = nil
@@ -6787,13 +6839,13 @@ local function SetLocalInvis(on)
 		return
 	end
 
-	if LI.on and LI.seat and LI.seat.Parent then
+	if LI.on and LI.pad and LI.pad.Parent then
 		return
 	end
 	LI.on = true
 
 	local char, hum, root = getCharacterParts()
-	if not char or not root then
+	if not char or not root or not hum then
 		ST.LocalInvisEnabled = false
 		LI.on = false
 		if CLL_Notify then CLL_Notify("Local Invis", "No character") end
@@ -6801,54 +6853,70 @@ local function SetLocalInvis(on)
 	end
 
 	LocalInvisCleanup()
-	LI_SetTransparency(0.75)
+	LI_SetTransparency(0.55)
 	LI.groundCF = root.CFrame
 	local savedpos = root.CFrame
 
-	-- FAR void (not +100 studs)
-	local voidPos = Vector3.new(
-		root.Position.X + (math.random(0, 1) == 0 and -1 or 1) * math.random(2500, 6000),
-		math.clamp(root.Position.Y + math.random(1200, 3500), 800, 8000),
-		root.Position.Z + (math.random(0, 1) == 0 and -1 or 1) * math.random(2500, 6000)
+	-- far pad: fixed map point (repo style) with slight offset so multi clients don't stack
+	local far = LI.farPos + Vector3.new(
+		(LocalPlayer.UserId % 97) * 3,
+		(LocalPlayer.UserId % 11) * 2,
+		(LocalPlayer.UserId % 53) * 3
 	)
 
 	task.spawn(function()
 		local character = LocalPlayer.Character
 		local hrp = character and character:FindFirstChild("HumanoidRootPart")
-		if not hrp or not ST.LocalInvisEnabled then return end
-
-		for _ = 1, 4 do
-			pcall(function()
-				hrp.AssemblyLinearVelocity = Vector3.zero
-				hrp.CFrame = CFrame.new(voidPos)
-				character:MoveTo(voidPos)
-			end)
-			task.wait(0.06)
-			character = LocalPlayer.Character
-			hrp = character and character:FindFirstChild("HumanoidRootPart")
-			if not hrp then return end
-		end
-
-		if not ST.LocalInvisEnabled then
-			LI_SetTransparency(0)
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		if not hrp or not humanoid or not ST.LocalInvisEnabled then
 			LI.on = false
+			ST.LocalInvisEnabled = false
 			return
 		end
 
-		local Seat = Instance.new("Seat")
-		Seat.Name = "invischair"
-		Seat.Anchored = false
-		Seat.CanCollide = false
-		Seat.Transparency = 1
-		Seat.Size = Vector3.new(2, 0.2, 2)
-		Seat.CFrame = hrp.CFrame
-		Seat.Parent = workspace
-		LI.seat = Seat
+		-- block sitting so a Seat/Part near torso cannot sit-lock you
+		pcall(function()
+			humanoid.Sit = false
+			humanoid:SetStateEnabled(Enum.HumanoidStateType.Seated, false)
+		end)
 
-		local torso = character:FindFirstChild("Torso") or character:FindFirstChild("UpperTorso")
+		-- single MoveTo like OldCode (multi-TP caused rubber-band / return glitches)
+		pcall(function()
+			hrp.AssemblyLinearVelocity = Vector3.zero
+			character:MoveTo(far)
+		end)
+		task.wait(0.15)
+
+		character = LocalPlayer.Character
+		hrp = character and character:FindFirstChild("HumanoidRootPart")
+		humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		if not hrp or not humanoid or not ST.LocalInvisEnabled then
+			LI_SetTransparency(0)
+			LI.on = false
+			ST.LocalInvisEnabled = false
+			return
+		end
+
+		-- Part, NOT Seat — Seat.Sit is what yanks you / freezes movement
+		local pad = Instance.new("Part")
+		pad.Name = "CLL_LocalInvisPad"
+		pad.Anchored = false
+		pad.CanCollide = false
+		pad.CanQuery = false
+		pad.CanTouch = false
+		pad.Massless = true
+		pad.Transparency = 1
+		pad.Size = Vector3.new(2, 0.2, 2)
+		pad.CFrame = hrp.CFrame
+		pad.Parent = workspace
+		LI.pad = pad
+
+		local torso = character:FindFirstChild("UpperTorso")
+			or character:FindFirstChild("Torso")
+			or character:FindFirstChild("HumanoidRootPart")
 		if not torso then
-			Seat:Destroy()
-			LI.seat = nil
+			pad:Destroy()
+			LI.pad = nil
 			ST.LocalInvisEnabled = false
 			LI.on = false
 			LI_SetTransparency(0)
@@ -6856,14 +6924,41 @@ local function SetLocalInvis(on)
 			return
 		end
 
-		local Weld = Instance.new("Weld")
-		Weld.Part0 = Seat
-		Weld.Part1 = torso
-		Weld.Parent = Seat
+		local weld = Instance.new("Weld")
+		weld.Name = "CLL_InvisWeld"
+		weld.Part0 = pad
+		weld.Part1 = torso
+		weld.C0 = CFrame.new()
+		weld.C1 = CFrame.new()
+		weld.Parent = pad
+		LI.weld = weld
 
 		task.wait()
-		-- client returns to ground (FE desync for others)
-		pcall(function() Seat.CFrame = savedpos end)
+		-- client visual back to play pos (server still far → FE desync)
+		pcall(function()
+			pad.CFrame = savedpos
+			humanoid.Sit = false
+			humanoid.PlatformStand = false
+		end)
+
+		-- keep unseated + ghost while on; do NOT force CFrame every frame (that was the snap-back)
+		LI.conn = RunService.Heartbeat:Connect(function()
+			if not ST.LocalInvisEnabled or ST.isUnloaded then return end
+			local ch = LocalPlayer.Character
+			local h = ch and ch:FindFirstChildOfClass("Humanoid")
+			if h then
+				if h.Sit then h.Sit = false end
+				if h.PlatformStand then h.PlatformStand = false end
+			end
+			if LI.pad and not LI.pad.Parent then
+				-- pad destroyed externally → drop state
+				ST.LocalInvisEnabled = false
+				LI.on = false
+				LI_SetTransparency(0)
+				LocalInvisCleanup()
+			end
+		end)
+		pcall(function() table.insert(Connections, LI.conn) end)
 
 		if CLL_Notify then CLL_Notify("Local Invis", "ON") end
 	end)
@@ -7428,7 +7523,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v12.80-ew"
+	vBuild.Text = "v12.82-ey"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
