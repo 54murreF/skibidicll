@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v12.91-fh (12.79 base + underlay/profile + kill FX + hard WL)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v12.96-fm (ammo read + kill poller no reentry)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -90,8 +90,33 @@ local ST = {
 	KillFxShards = false,
 	KillFxHalo = false,
 	KillFxFlash = false,
-	KillFxGlow = 4,
-	KillFxScale = 1,
+	KillFxGlow = 4,           -- master / core light
+	KillFxScale = 1,          -- master scale
+	KillFxLightRange = 18,
+	-- Highlight
+	KillFxHL_Fill = 0.55,     -- fill transparency (lower = denser)
+	KillFxHL_Outline = 0.05,
+	-- Pillar
+	KillFxPillar_Height = 90,
+	KillFxPillar_Width = 1,
+	KillFxPillar_Light = 1,
+	-- Burst
+	KillFxBurst_Count = 1,    -- emit multiplier
+	KillFxBurst_Speed = 1,
+	KillFxBurst_Smoke = 1,
+	-- Shock
+	KillFxShock_Radius = 1,
+	KillFxShock_Life = 0.55,
+	-- Shards
+	KillFxShards_Count = 10,
+	KillFxShards_Length = 12,
+	KillFxShards_Width = 0.35,
+	-- Halo
+	KillFxHalo_Size = 1,
+	KillFxHalo_Glow = 1,
+	-- Flash
+	KillFxFlash_Strength = 0.28, -- how opaque at peak (1-strength = transparency)
+	KillFxFlash_Life = 0.28,
 	KillTriangleEnabled = false,
 	KillCrownEnabled = false,
 	KillWreathEnabled = false,
@@ -4892,12 +4917,28 @@ end
 
 
 -- ==================== KILL HIGHLIGHT ====================
-local KillHL_Tracked = {} -- [Model] = os.clock()
+local KillHL_Tracked = {} -- [Model] = { t = clock, pos = Vector3 }
+local KillHL_LastPos = {} -- [Model] = Vector3
 markKillCandidate = function(char)
 	if not char or not char:IsA("Model") then return end
 	local hum = char:FindFirstChildOfClass("Humanoid")
-	if hum and hum.Health <= 0 then return end
-	KillHL_Tracked[char] = os.clock()
+	-- still record pos even if already dead (late Hit packet)
+	local pos = nil
+	pcall(function()
+		local h = char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart")
+		pos = (h and h.Position) or char:GetPivot().Position
+	end)
+	if pos then KillHL_LastPos[char] = pos end
+	if hum and hum.Health <= 0 then
+		-- already dead after our hit → force FX
+		if not char:GetAttribute("CLL_HL_Done") then
+			task.defer(function()
+				if playKillHighlight then playKillHighlight(char, pos) end
+			end)
+		end
+		return
+	end
+	KillHL_Tracked[char] = { t = os.clock(), pos = pos }
 	if ST.HitSoundEnabled then
 		local now = os.clock()
 		if not ST._lastHitSnd or (now - ST._lastHitSnd) > 0.05 then
@@ -4948,9 +4989,22 @@ task.spawn(function()
 end)
 
 
-playKillHighlight = function(char)
-	if not ST.KillHighlightEnabled or not char or not char.Parent then return end
+
+local function CLL_CleanupKillFX()
 	pcall(function()
+		for _, inst in ipairs(workspace:GetChildren()) do
+			local n = tostring(inst.Name or "")
+			if n:find("CLL_Kill", 1, true) then
+				pcall(function() inst:Destroy() end)
+			end
+		end
+	end)
+end
+
+playKillHighlight = function(char, forcedPos)
+	if not ST.KillHighlightEnabled or not char then return end
+	pcall(function()
+		char:SetAttribute("CLL_HL_Done", true)
 		local style = tostring(ST.KillEffectStyle or "All")
 		local function flag(name, styleName)
 			if ST[name] ~= nil then return ST[name] == true end
@@ -4971,176 +5025,458 @@ playKillHighlight = function(char)
 		local oldHl = char:FindFirstChild("CLL_KillHL")
 		if oldHl then oldHl:Destroy() end
 		local tag = tostring(char.Name or "x"):gsub("%W", "_")
-		for _, n in ipairs({ "CLL_KillBeam_" .. tag, "CLL_KillBurst_" .. tag, "CLL_KillWave_" .. tag, "CLL_KillShards_" .. tag, "CLL_KillHalo_" .. tag }) do
+		for _, n in ipairs({
+			"CLL_KillBeam_" .. tag, "CLL_KillBurst_" .. tag, "CLL_KillWave_" .. tag,
+			"CLL_KillShards_" .. tag, "CLL_KillHalo_" .. tag, "CLL_KillFX_" .. tag,
+		}) do
 			local o = workspace:FindFirstChild(n)
 			if o then o:Destroy() end
 		end
 
 		local col = ST.KillHighlightColor or Color3.fromRGB(40, 160, 255)
+		local colHi = Color3.new(math.min(1, col.R * 1.25 + 0.15), math.min(1, col.G * 1.25 + 0.15), math.min(1, col.B * 1.25 + 0.15))
+		local colLo = Color3.new(col.R * 0.45, col.G * 0.45, col.B * 0.55)
 		local hold = math.clamp(ST.KillHighlightDuration or 0.55, 0.05, 5)
 		local fade = math.clamp(ST.KillHighlightFade or 0.65, 0.05, 5)
 		local life = hold + fade
 		local glow = math.clamp(tonumber(ST.KillFxGlow) or 4, 0, 12)
-		local sc = math.clamp(tonumber(ST.KillFxScale) or 1, 0.4, 2.5)
-		local head = char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart")
-		local basePos = head and head.Position or char:GetPivot().Position
+		local sc = math.clamp(tonumber(ST.KillFxScale) or 1, 0.4, 1.8)
+		local lightRange = math.clamp(tonumber(ST.KillFxLightRange) or 18, 4, 60)
+		local hlFill = math.clamp(tonumber(ST.KillFxHL_Fill) or 0.55, 0.05, 0.95)
+		local hlOut = math.clamp(tonumber(ST.KillFxHL_Outline) or 0.05, 0, 0.9)
+		local pillarH = math.clamp(tonumber(ST.KillFxPillar_Height) or 90, 20, 120)
+		local pillarW = math.clamp(tonumber(ST.KillFxPillar_Width) or 1, 0.3, 3)
+		local pillarL = math.clamp(tonumber(ST.KillFxPillar_Light) or 1, 0, 3)
+		local burstN = math.clamp(tonumber(ST.KillFxBurst_Count) or 1, 0.3, 3)
+		local burstSp = math.clamp(tonumber(ST.KillFxBurst_Speed) or 1, 0.3, 3)
+		local burstSm = math.clamp(tonumber(ST.KillFxBurst_Smoke) or 1, 0, 3)
+		local shockR = math.clamp(tonumber(ST.KillFxShock_Radius) or 1, 0.4, 3)
+		local shockLife = math.clamp(tonumber(ST.KillFxShock_Life) or 0.55, 0.15, 1.5)
+		local shardN = math.clamp(math.floor(tonumber(ST.KillFxShards_Count) or 10), 3, 24)
+		local shardLen = math.clamp(tonumber(ST.KillFxShards_Length) or 12, 4, 16)
+		local shardW = math.clamp(tonumber(ST.KillFxShards_Width) or 0.35, 0.05, 1.2)
+		local haloSz = math.clamp(tonumber(ST.KillFxHalo_Size) or 1, 0.4, 3)
+		local haloG = math.clamp(tonumber(ST.KillFxHalo_Glow) or 1, 0, 3)
+		local flashStr = math.clamp(tonumber(ST.KillFxFlash_Strength) or 0.28, 0.05, 0.85)
+		local flashLife = math.clamp(tonumber(ST.KillFxFlash_Life) or 0.28, 0.08, 1)
+		local basePos = forcedPos or KillHL_LastPos[char]
+		pcall(function()
+			if basePos then return end
+			local head = char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart")
+			if head then basePos = head.Position
+			elseif char.Parent then basePos = char:GetPivot().Position end
+		end)
+		if typeof(forcedPos) == "Vector3" then basePos = forcedPos end
+		if typeof(basePos) ~= "Vector3" then return end
+		KillHL_LastPos[char] = basePos
 
-		if wantHL then
+		-- shared root (all world FX parent here)
+		local root = Instance.new("Part")
+		root.Name = "CLL_KillFX_" .. tag
+		root.Anchored = true
+		root.CanCollide = false
+		root.CanQuery = false
+		root.CanTouch = false
+		root.Transparency = 1
+		root.Size = Vector3.new(0.2, 0.2, 0.2)
+		root.CFrame = CFrame.new(basePos)
+		root:SetAttribute("CLL_FX_At", os.clock())
+		root.Parent = workspace
+		local att = Instance.new("Attachment")
+		att.Parent = root
+		local coreLight = Instance.new("PointLight")
+		coreLight.Color = col
+		coreLight.Brightness = glow * 0.85
+		coreLight.Range = lightRange + glow * 1.5
+		coreLight.Shadows = false
+		coreLight.Parent = root
+		task.spawn(function()
+			local t0 = os.clock()
+			local dur = math.min(life, 0.9)
+			while root.Parent and os.clock() - t0 < dur do
+				local a = (os.clock() - t0) / dur
+				coreLight.Brightness = glow * 0.85 * (1 - a) * (1 - a)
+				task.wait()
+			end
+		end)
+		task.delay(math.min(life, 1.4) + 0.15, function() pcall(function() root:Destroy() end) end)
+
+		-- Soft silhouette pulse
+		if wantHL and char.Parent then
 			local hl = Instance.new("Highlight")
-			hl.Name = "CLL_KillHL"; hl.Adornee = char
+			hl.Name = "CLL_KillHL"
+			hl.Adornee = char
 			hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
 			hl.FillColor = col
-			hl.OutlineColor = Color3.new(math.min(1, col.R * 1.15 + 0.08), math.min(1, col.G * 1.15 + 0.08), math.min(1, col.B * 1.15 + 0.08))
-			hl.FillTransparency = math.max(0.05, 0.35 - glow * 0.02)
-			hl.OutlineTransparency = 0; hl.Parent = char
-			task.delay(hold, function()
-				if not hl or not hl.Parent then return end
-				local t0, fillStart, outStart, colStart = os.clock(), hl.FillTransparency, hl.OutlineTransparency, hl.FillColor
-				local colEnd = colStart:Lerp(Color3.new(1, 1, 1), 0.35)
-				local conn; conn = RunService.RenderStepped:Connect(function()
-					if not hl or not hl.Parent then if conn then conn:Disconnect() end; return end
-					local a = math.clamp((os.clock() - t0) / math.max(fade, 0.05), 0, 1)
-					local e = a * a * (3 - 2 * a)
-					hl.FillTransparency = fillStart + (1 - fillStart) * e
-					hl.OutlineTransparency = outStart + (1 - outStart) * math.clamp(e * 1.05, 0, 1)
-					hl.FillColor = colStart:Lerp(colEnd, e)
-					if a >= 1 then conn:Disconnect(); pcall(function() hl:Destroy() end) end
-				end)
+			hl.OutlineColor = colHi
+			hl.FillTransparency = hlFill
+			hl.OutlineTransparency = hlOut
+			hl.Parent = char
+			task.spawn(function()
+				local t0 = os.clock()
+				local total = hold + fade
+				while hl.Parent and os.clock() - t0 < total do
+					local a = (os.clock() - t0) / total
+					-- quick punch in, soft out
+					local punch = a < 0.12 and (a / 0.12) or 1
+					local out = a > (hold / total) and ((a - hold / total) / math.max(0.05, fade / total)) or 0
+					local e = out * out * (3 - 2 * out)
+					hl.FillTransparency = math.clamp(hlFill - 0.15 * punch + e * (1 - hlFill), 0, 1)
+					hl.OutlineTransparency = math.clamp(hlOut + e * (1 - hlOut), 0, 1)
+					hl.FillColor = col:Lerp(colHi, punch * (1 - e))
+					task.wait()
+				end
+				pcall(function() hl:Destroy() end)
 			end)
 		end
+
+		-- Sky pillar: dual beams (hot core + soft sheath) + rising dust
 		if wantPillar then
 			pcall(function()
-				local pillar = Instance.new("Part")
-				pillar.Name = "CLL_KillBeam_" .. tag
-				pillar.Anchored = true; pillar.CanCollide = false; pillar.CanQuery = false; pillar.CanTouch = false
-				pillar.Transparency = 1; pillar.Size = Vector3.new(0.1, 0.1, 0.1)
-				pillar.CFrame = CFrame.new(basePos); pillar.Parent = workspace
-				local aBot = Instance.new("Attachment"); aBot.Parent = pillar
-				local aTop = Instance.new("Attachment"); aTop.Position = Vector3.new(0, 120 * sc, 0); aTop.Parent = pillar
-				local beam = Instance.new("Beam")
-				beam.Attachment0 = aTop; beam.Attachment1 = aBot
-				beam.Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, col), ColorSequenceKeypoint.new(1, Color3.new(1,1,1)) })
-				beam.Width0 = 3.2 * sc; beam.Width1 = 0.15; beam.FaceCamera = true
-				beam.LightEmission = 1; beam.LightInfluence = 0; beam.Segments = 12; beam.Parent = pillar
-				local light = Instance.new("PointLight"); light.Color = col; light.Brightness = glow; light.Range = 18 + glow * 3; light.Parent = pillar
+				local aBot = Instance.new("Attachment")
+				aBot.Position = Vector3.new(0, -1, 0)
+				aBot.Parent = root
+				local aTop = Instance.new("Attachment")
+				aTop.Position = Vector3.new(0, pillarH * sc, 0)
+				aTop.Parent = root
+				local function mkBeam(w0, w1, t0, t1, le)
+					local b = Instance.new("Beam")
+					b.Attachment0 = aTop
+					b.Attachment1 = aBot
+					b.Color = ColorSequence.new({
+						ColorSequenceKeypoint.new(0, colHi),
+						ColorSequenceKeypoint.new(0.45, col),
+						ColorSequenceKeypoint.new(1, colLo),
+					})
+					b.Width0 = w0
+					b.Width1 = w1
+					b.FaceCamera = true
+					b.LightEmission = le
+					b.LightInfluence = 0
+					b.Segments = 16
+					b.Texture = "rbxassetid://4462862710"
+					b.TextureMode = Enum.TextureMode.Stretch
+					b.TextureLength = 14
+					b.TextureSpeed = 0.35
+					b.Transparency = NumberSequence.new({
+						NumberSequenceKeypoint.new(0, t0),
+						NumberSequenceKeypoint.new(0.5, t1),
+						NumberSequenceKeypoint.new(1, 1),
+					})
+					b.Parent = root
+					return b
+				end
+				local core = mkBeam(1.1 * sc * pillarW, 0.08, 0.05, 0.25, 1)
+				local soft = mkBeam(3.4 * sc * pillarW, 0.2, 0.45, 0.7, 0.7)
+				-- rising embers along pillar
+				local rise = Instance.new("ParticleEmitter")
+				rise.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+				rise.Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, colHi), ColorSequenceKeypoint.new(1, col) })
+				rise.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.35 * sc), NumberSequenceKeypoint.new(1, 0.05) })
+				rise.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.2), NumberSequenceKeypoint.new(1, 1) })
+				rise.Lifetime = NumberRange.new(0.5, 0.9)
+				rise.Speed = NumberRange.new(6 * sc, 14 * sc)
+				rise.SpreadAngle = Vector2.new(12, 12)
+				rise.Acceleration = Vector3.new(0, 18, 0)
+				rise.LightEmission = 1
+				rise.LightInfluence = 0
+				rise.Rate = 0
+				rise.EmissionDirection = Enum.NormalId.Top
+				rise.Parent = att
+				rise:Emit(math.floor(22 * sc * pillarL))
 				task.spawn(function()
 					local t0 = os.clock()
-					while pillar.Parent and os.clock() - t0 < life do
+					while root.Parent and os.clock() - t0 < life do
 						local tr = math.clamp((os.clock() - t0) / life, 0, 1)
-						beam.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, tr), NumberSequenceKeypoint.new(1, math.min(1, tr + 0.35)) })
-						beam.Width0 = 3.2 * sc * (1 - tr * 0.8); light.Brightness = glow * (1 - tr)
+						local e = tr * tr
+						core.Transparency = NumberSequence.new({
+							NumberSequenceKeypoint.new(0, 0.05 + e * 0.95),
+							NumberSequenceKeypoint.new(1, 1),
+						})
+						soft.Transparency = NumberSequence.new({
+							NumberSequenceKeypoint.new(0, 0.45 + e * 0.55),
+							NumberSequenceKeypoint.new(1, 1),
+						})
+						core.Width0 = 1.1 * sc * pillarW * (1 - e * 0.7)
+						soft.Width0 = 3.4 * sc * pillarW * (1 - e * 0.55)
 						task.wait(0.03)
 					end
-					pcall(function() pillar:Destroy() end)
 				end)
 			end)
 		end
+
+		-- Burst: core flash + spark spray + soft smoke (multi-layer)
 		if wantBurst then
 			pcall(function()
-				local anchor = Instance.new("Part")
-				anchor.Name = "CLL_KillBurst_" .. tag
-				anchor.Anchored = true; anchor.CanCollide = false; anchor.CanQuery = false
-				anchor.Transparency = 1; anchor.Size = Vector3.new(0.2, 0.2, 0.2)
-				anchor.CFrame = CFrame.new(basePos); anchor.Parent = workspace
-				local att = Instance.new("Attachment"); att.Parent = anchor
-				local pe = Instance.new("ParticleEmitter")
-				pe.Texture = "rbxasset://textures/particles/sparkles_main.dds"; pe.Color = ColorSequence.new(col)
-				pe.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.9 * sc), NumberSequenceKeypoint.new(1, 0.05) })
-				pe.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.1), NumberSequenceKeypoint.new(1, 1) })
-				pe.Lifetime = NumberRange.new(0.45, 0.9); pe.Speed = NumberRange.new(8 * sc, 22 * sc)
-				pe.SpreadAngle = Vector2.new(180, 180); pe.Acceleration = Vector3.new(0, -12, 0)
-				pe.LightEmission = 1; pe.Rate = 0; pe.Parent = att; pe:Emit(math.floor(48 * sc))
-				local pe2 = Instance.new("ParticleEmitter")
-				pe2.Texture = "rbxasset://textures/particles/smoke_main.dds"; pe2.Color = ColorSequence.new(col)
-				pe2.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1.2 * sc), NumberSequenceKeypoint.new(1, 3.5 * sc) })
-				pe2.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.35), NumberSequenceKeypoint.new(1, 1) })
-				pe2.Lifetime = NumberRange.new(0.5, 1.1); pe2.Speed = NumberRange.new(2, 6)
-				pe2.SpreadAngle = Vector2.new(180, 180); pe2.Rate = 0; pe2.LightEmission = 0.6; pe2.Parent = att; pe2:Emit(math.floor(18 * sc))
-				if glow > 0 then
-					local pl = Instance.new("PointLight"); pl.Color = col; pl.Brightness = glow * 0.8; pl.Range = 14 + glow * 2; pl.Parent = anchor
-				end
-				task.delay(life + 0.2, function() pcall(function() anchor:Destroy() end) end)
+				-- 1) instant core pop (no travel)
+				local core = Instance.new("ParticleEmitter")
+				core.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+				core.Color = ColorSequence.new({
+					ColorSequenceKeypoint.new(0, Color3.new(1, 1, 1)),
+					ColorSequenceKeypoint.new(0.25, colHi),
+					ColorSequenceKeypoint.new(1, col),
+				})
+				core.Size = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 0.1),
+					NumberSequenceKeypoint.new(0.15, 2.8 * sc),
+					NumberSequenceKeypoint.new(1, 0.2),
+				})
+				core.Transparency = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 0),
+					NumberSequenceKeypoint.new(0.3, 0.25),
+					NumberSequenceKeypoint.new(1, 1),
+				})
+				core.Lifetime = NumberRange.new(0.18, 0.32)
+				core.Speed = NumberRange.new(0, 0.5)
+				core.SpreadAngle = Vector2.new(180, 180)
+				core.LightEmission = 1
+				core.LightInfluence = 0
+				core.Rate = 0
+				core.Parent = att
+				core:Emit(math.floor(10 * sc * burstN))
+				-- 2) fast sparks with drag
+				local sparks = Instance.new("ParticleEmitter")
+				sparks.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+				sparks.Color = ColorSequence.new({
+					ColorSequenceKeypoint.new(0, colHi),
+					ColorSequenceKeypoint.new(0.5, col),
+					ColorSequenceKeypoint.new(1, colLo),
+				})
+				sparks.Size = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 0.55 * sc),
+					NumberSequenceKeypoint.new(0.4, 0.25 * sc),
+					NumberSequenceKeypoint.new(1, 0.02),
+				})
+				sparks.Transparency = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 0.05),
+					NumberSequenceKeypoint.new(0.7, 0.35),
+					NumberSequenceKeypoint.new(1, 1),
+				})
+				sparks.Lifetime = NumberRange.new(0.35, 0.7)
+				sparks.Speed = NumberRange.new(14 * sc * burstSp, 32 * sc * burstSp)
+				sparks.SpreadAngle = Vector2.new(180, 180)
+				sparks.Drag = 3.5
+				sparks.Acceleration = Vector3.new(0, -20, 0)
+				sparks.LightEmission = 1
+				sparks.LightInfluence = 0
+				sparks.RotSpeed = NumberRange.new(-90, 90)
+				sparks.Rate = 0
+				sparks.Parent = att
+				sparks:Emit(math.floor(36 * sc * burstN))
+				-- 3) soft residual smoke
+				local smoke = Instance.new("ParticleEmitter")
+				smoke.Texture = "rbxasset://textures/particles/smoke_main.dds"
+				smoke.Color = ColorSequence.new(colLo)
+				smoke.Size = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 0.8 * sc),
+					NumberSequenceKeypoint.new(1, 3.2 * sc),
+				})
+				smoke.Transparency = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 0.55),
+					NumberSequenceKeypoint.new(0.4, 0.7),
+					NumberSequenceKeypoint.new(1, 1),
+				})
+				smoke.Lifetime = NumberRange.new(0.55, 1.1)
+				smoke.Speed = NumberRange.new(1.5, 4)
+				smoke.SpreadAngle = Vector2.new(180, 180)
+				smoke.Acceleration = Vector3.new(0, 2, 0)
+				smoke.LightEmission = 0.35
+				smoke.LightInfluence = 0.2
+				smoke.Rate = 0
+				smoke.Parent = att
+				smoke:Emit(math.floor(12 * sc * burstSm))
 			end)
 		end
+
+		-- Shockwave: particle rings ONLY (no solid Part — that painted the whole floor)
 		if wantShock then
 			pcall(function()
-				local ring = Instance.new("Part")
-				ring.Name = "CLL_KillWave_" .. tag
-				ring.Shape = Enum.PartType.Cylinder
-				ring.Anchored = true; ring.CanCollide = false; ring.CanQuery = false
-				ring.Material = Enum.Material.Neon; ring.Color = col; ring.Transparency = 0.25
-				ring.Size = Vector3.new(0.25, 1 * sc, 1 * sc)
-				ring.CFrame = CFrame.new(basePos) * CFrame.Angles(0, 0, math.rad(90)); ring.Parent = workspace
-				task.spawn(function()
-					local t0, dur = os.clock(), math.min(life, 0.85)
-					while ring.Parent and os.clock() - t0 < dur do
-						local a = math.clamp((os.clock() - t0) / dur, 0, 1); local e = a * a * (3 - 2 * a)
-						local scale = (1 + e * 28) * sc
-						ring.Size = Vector3.new(0.25 * (1 - e * 0.7), scale, scale)
-						ring.Transparency = 0.25 + e * 0.75; task.wait()
-					end
-					pcall(function() ring:Destroy() end)
-				end)
+				local rMul = math.clamp(sc * shockR, 0.4, 1.6)
+				local maxSz = math.clamp(7 * rMul, 2, 11)
+				local ring = Instance.new("ParticleEmitter")
+				ring.Texture = "rbxassetid://1266170131"
+				ring.Color = ColorSequence.new({
+					ColorSequenceKeypoint.new(0, Color3.new(1, 1, 1)),
+					ColorSequenceKeypoint.new(0.25, colHi),
+					ColorSequenceKeypoint.new(1, col),
+				})
+				ring.Size = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 0.4 * rMul),
+					NumberSequenceKeypoint.new(0.4, maxSz * 0.55),
+					NumberSequenceKeypoint.new(1, maxSz),
+				})
+				ring.Transparency = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 0.12),
+					NumberSequenceKeypoint.new(0.4, 0.4),
+					NumberSequenceKeypoint.new(1, 1),
+				})
+				ring.Lifetime = NumberRange.new(math.max(0.2, shockLife * 0.85), math.clamp(shockLife, 0.2, 0.9))
+				ring.Speed = NumberRange.new(0, 0)
+				ring.SpreadAngle = Vector2.new(0, 0)
+				ring.LightEmission = 1
+				ring.LightInfluence = 0
+				ring.Orientation = Enum.ParticleOrientation.FacingCamera
+				ring.ZOffset = 0.5
+				ring.Rate = 0
+				ring.Parent = att
+				ring:Emit(1)
+				-- second tighter ring for depth
+				local ring2 = ring:Clone()
+				ring2.Size = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 0.2 * rMul),
+					NumberSequenceKeypoint.new(0.5, maxSz * 0.35),
+					NumberSequenceKeypoint.new(1, maxSz * 0.7),
+				})
+				ring2.Transparency = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 0.25),
+					NumberSequenceKeypoint.new(1, 1),
+				})
+				ring2.Lifetime = NumberRange.new(0.25, math.clamp(shockLife * 0.7, 0.25, 0.7))
+				ring2.Parent = att
+				ring2:Emit(1)
 			end)
 		end
+
+		-- Shards: thin energy spokes (beams), not neon sticks
 		if wantShards then
 			pcall(function()
-				local folder = Instance.new("Folder"); folder.Name = "CLL_KillShards_" .. tag; folder.Parent = workspace
-				local n = math.floor(8 * sc)
+				local folder = Instance.new("Folder")
+				folder.Name = "CLL_KillShards_" .. tag
+				folder.Parent = workspace
+				local n = math.clamp(math.floor(shardN * sc), 3, 24)
 				for i = 1, n do
-					local ang = (i / n) * math.pi * 2
-					local p = Instance.new("Part")
-					p.Anchored = true; p.CanCollide = false; p.CanQuery = false
-					p.Material = Enum.Material.Neon; p.Color = col
-					p.Size = Vector3.new(0.12, 0.12, 1.2 * sc); p.Transparency = 0.1; p.Parent = folder
-					local dir = Vector3.new(math.cos(ang), 0.35, math.sin(ang)).Unit
+					local ang = (i / n) * math.pi * 2 + (math.random() - 0.5) * 0.15
+					local elev = (math.random() - 0.3) * 0.5
+					local dir = Vector3.new(math.cos(ang), elev, math.sin(ang)).Unit
+					local tip = Instance.new("Part")
+					tip.Anchored = true
+					tip.CanCollide = false
+					tip.CanQuery = false
+					tip.Transparency = 1
+					tip.Size = Vector3.new(0.1, 0.1, 0.1)
+					tip.CFrame = CFrame.new(basePos + dir * 0.5)
+					tip.Parent = folder
+					local a0 = Instance.new("Attachment")
+					a0.Parent = root
+					local a1 = Instance.new("Attachment")
+					a1.Parent = tip
+					local beam = Instance.new("Beam")
+					beam.Attachment0 = a0
+					beam.Attachment1 = a1
+					beam.Color = ColorSequence.new({
+						ColorSequenceKeypoint.new(0, colHi),
+						ColorSequenceKeypoint.new(1, col),
+					})
+					beam.Width0 = shardW * sc
+					beam.Width1 = 0.02
+					beam.FaceCamera = true
+					beam.LightEmission = 1
+					beam.LightInfluence = 0
+					beam.Transparency = NumberSequence.new(0.1)
+					beam.Parent = tip
 					task.spawn(function()
-						local t0, dur = os.clock(), math.min(life, 0.7)
-						while p.Parent and os.clock() - t0 < dur do
+						local t0, dur = os.clock(), 0.55 + math.random() * 0.2
+						while tip.Parent and os.clock() - t0 < dur do
 							local a = (os.clock() - t0) / dur
-							p.CFrame = CFrame.new(basePos + dir * (a * 14 * sc)) * CFrame.Angles(0, ang + a * 4, a * 2)
-							p.Transparency = 0.1 + a * 0.9; task.wait()
+							local e = 1 - (1 - a) * (1 - a)
+							tip.CFrame = CFrame.new(basePos + dir * (0.5 + e * shardLen * sc))
+							beam.Transparency = NumberSequence.new(0.1 + a * 0.9)
+							beam.Width0 = shardW * sc * (1 - a * 0.85)
+							task.wait()
 						end
-						pcall(function() p:Destroy() end)
+						pcall(function() tip:Destroy() end)
 					end)
 				end
-				task.delay(life + 0.3, function() pcall(function() folder:Destroy() end) end)
+				task.delay(1.1, function() pcall(function() folder:Destroy() end) end)
 			end)
 		end
+
+		-- Halo: soft expanding particle torus + light pulse
 		if wantHalo then
 			pcall(function()
-				local ring = Instance.new("Part")
-				ring.Name = "CLL_KillHalo_" .. tag
-				ring.Shape = Enum.PartType.Cylinder
-				ring.Anchored = true; ring.CanCollide = false; ring.CanQuery = false
-				ring.Material = Enum.Material.Neon; ring.Color = col; ring.Transparency = 0.2
-				ring.Size = Vector3.new(0.15, 5 * sc, 5 * sc)
-				ring.CFrame = CFrame.new(basePos + Vector3.new(0, 1, 0)) * CFrame.Angles(0, 0, math.rad(90))
-				ring.Parent = workspace
-				local light = Instance.new("PointLight"); light.Color = col; light.Brightness = glow * 0.6; light.Range = 16; light.Parent = ring
-				task.spawn(function()
-					local t0, dur = os.clock(), math.min(life, 0.9)
-					while ring.Parent and os.clock() - t0 < dur do
-						local a = (os.clock() - t0) / dur
-						local scale = (5 + a * 3) * sc
-						ring.Size = Vector3.new(0.15 * (1 - a * 0.5), scale, scale)
-						ring.CFrame = CFrame.new(basePos + Vector3.new(0, 1 + a, 0)) * CFrame.Angles(a * math.pi * 3, 0, math.rad(90))
-						ring.Transparency = 0.2 + a * 0.8; light.Brightness = glow * 0.6 * (1 - a); task.wait()
-					end
-					pcall(function() ring:Destroy() end)
-				end)
+				local halo = Instance.new("ParticleEmitter")
+				halo.Texture = "rbxassetid://1266170131"
+				halo.Color = ColorSequence.new({
+					ColorSequenceKeypoint.new(0, colHi),
+					ColorSequenceKeypoint.new(0.5, col),
+					ColorSequenceKeypoint.new(1, colLo),
+				})
+				local hMul = math.clamp(sc * haloSz, 0.4, 1.8)
+				local hMax = math.clamp(5.5 * hMul, 2, 9)
+				halo.Size = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 1.2 * hMul),
+					NumberSequenceKeypoint.new(0.4, hMax * 0.7),
+					NumberSequenceKeypoint.new(1, hMax),
+				})
+				halo.Transparency = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 0.15),
+					NumberSequenceKeypoint.new(0.5, 0.45),
+					NumberSequenceKeypoint.new(1, 1),
+				})
+				halo.Lifetime = NumberRange.new(0.55, 0.75)
+				halo.Speed = NumberRange.new(0, 0)
+				halo.LightEmission = 1
+				halo.LightInfluence = 0
+				halo.Orientation = Enum.ParticleOrientation.FacingCamera
+				halo.Rate = 0
+				halo.Parent = att
+				halo:Emit(2)
+				-- secondary thin ring of sparks orbiting outward
+				local orbit = Instance.new("ParticleEmitter")
+				orbit.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+				orbit.Color = ColorSequence.new(colHi)
+				orbit.Size = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 0.35 * sc),
+					NumberSequenceKeypoint.new(1, 0.05),
+				})
+				orbit.Transparency = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 0.1),
+					NumberSequenceKeypoint.new(1, 1),
+				})
+				orbit.Lifetime = NumberRange.new(0.4, 0.65)
+				orbit.Speed = NumberRange.new(8 * sc, 14 * sc)
+				orbit.SpreadAngle = Vector2.new(15, 180)
+				orbit.Drag = 2
+				orbit.LightEmission = 1
+				orbit.LightInfluence = 0
+				orbit.Rate = 0
+				orbit.Parent = att
+				orbit:Emit(math.floor(20 * sc * haloG))
 			end)
 		end
+
+		-- Screen flash: soft radial wash (center transparent, edges tinted)
 		if wantFlash then
 			pcall(function()
 				local parent = (gethui and gethui()) or LocalPlayer:FindFirstChild("PlayerGui")
 				if not parent then return end
-				local g = Instance.new("ScreenGui"); g.Name = "CLL_KillFlash"; g.IgnoreGuiInset = true; g.DisplayOrder = 50; g.ResetOnSpawn = false; g.Parent = parent
-				local f = Instance.new("Frame"); f.BackgroundColor3 = col; f.BackgroundTransparency = 0.55; f.Size = UDim2.fromScale(1, 1); f.BorderSizePixel = 0; f.Parent = g
+				local g = Instance.new("ScreenGui")
+				g.Name = "CLL_KillFlash"
+				g.IgnoreGuiInset = true
+				g.DisplayOrder = 50
+				g.ResetOnSpawn = false
+				g.Parent = parent
+				local f = Instance.new("Frame")
+				f.BackgroundColor3 = col
+				local peakT = math.clamp(1 - flashStr, 0.1, 0.95)
+				f.BackgroundTransparency = peakT
+				f.Size = UDim2.fromScale(1, 1)
+				f.BorderSizePixel = 0
+				f.Parent = g
+				local grad = Instance.new("UIGradient")
+				grad.Transparency = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 0.9),
+					NumberSequenceKeypoint.new(0.55, 0.4),
+					NumberSequenceKeypoint.new(1, 0),
+				})
+				grad.Rotation = 90
+				grad.Parent = f
 				task.spawn(function()
 					local t0 = os.clock()
-					while g.Parent and os.clock() - t0 < 0.35 do
-						f.BackgroundTransparency = 0.55 + ((os.clock() - t0) / 0.35) * 0.45; task.wait()
+					while g.Parent and os.clock() - t0 < flashLife do
+						local a = (os.clock() - t0) / flashLife
+						f.BackgroundTransparency = peakT + a * (1 - peakT)
+						task.wait()
 					end
 					pcall(function() g:Destroy() end)
 				end)
@@ -5152,13 +5488,30 @@ end
 
 
 onVictimDied = function(char)
-	-- any death, not only ours. corpses already flagged never flash
 	if not char or char == LocalPlayer.Character then return end
 	if char:GetAttribute("CLL_HL_Done") then return end
 	local hum = char:FindFirstChildOfClass("Humanoid")
 	if hum and hum.Health > 0 then return end
+	local pos = KillHL_LastPos[char]
+	pcall(function()
+		if pos then return end
+		local h = char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart")
+		if h then pos = h.Position end
+	end)
 	char:SetAttribute("CLL_HL_Done", true)
-	playKillHighlight(char)
+	-- defer one frame: model may still exist for Highlight; world FX use pos either way
+	task.defer(function()
+		pcall(playKillHighlight, char, pos)
+	end)
+	-- one deferred retry only if FX root never appeared (no flag clear spam)
+	task.delay(0.1, function()
+		if char:GetAttribute("CLL_HL_Retry") then return end
+		local tag = tostring(char.Name or "x"):gsub("%W", "_")
+		local root = workspace:FindFirstChild("CLL_KillFX_" .. tag)
+		if root then return end
+		char:SetAttribute("CLL_HL_Retry", true)
+		pcall(playKillHighlight, char, pos or KillHL_LastPos[char])
+	end)
 end
 
 task.spawn(function()
@@ -5204,6 +5557,60 @@ task.spawn(function()
 			end
 		end
 	end)
+	-- Poll: our recent hit targets that died → always show kill FX
+	task.spawn(function()
+		while not ST.isUnloaded do
+			task.wait(0.12)
+			local now = os.clock()
+			for char, info in pairs(KillHL_Tracked) do
+				local t = type(info) == "table" and info.t or info
+				local pos = type(info) == "table" and info.pos or KillHL_LastPos[char]
+				if type(t) ~= "number" or (now - t) > 6 then
+					KillHL_Tracked[char] = nil
+				else
+					local dead = false
+					pcall(function()
+						local hum = char:FindFirstChildOfClass("Humanoid")
+						if not hum or hum.Health <= 0 then dead = true end
+						if not char.Parent then dead = true end
+					end)
+					if dead then
+						KillHL_Tracked[char] = nil
+						if not char:GetAttribute("CLL_HL_Done") then
+							pcall(onVictimDied, char)
+						end
+						-- do NOT clear CLL_HL_Done to re-fire (that caused spam + stack pressure)
+					elseif pos then
+						KillHL_LastPos[char] = pos
+						pcall(function()
+							local h = char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart")
+							if h then KillHL_LastPos[char] = h.Position end
+						end)
+					end
+				end
+			end
+		end
+	end)
+end)
+
+-- janitor: never leave giant kill parts on the map
+task.spawn(function()
+	while not ST.isUnloaded do
+		task.wait(2.5)
+		pcall(function()
+			for _, inst in ipairs(workspace:GetChildren()) do
+				local n = tostring(inst.Name or "")
+				if n:find("CLL_Kill", 1, true) then
+					local age = inst:GetAttribute("CLL_FX_At")
+					if type(age) ~= "number" then
+						inst:SetAttribute("CLL_FX_At", os.clock())
+					elseif (os.clock() - age) > 2.8 then
+						pcall(function() inst:Destroy() end)
+					end
+				end
+			end
+		end)
+	end
 end)
 
 local CLL_PendingGunName = nil
@@ -5467,7 +5874,10 @@ RunService.Heartbeat:Connect(function()
 	if CLL_PendingKillChar then
 		local model = CLL_PendingKillChar
 		CLL_PendingKillChar = nil
-		if playKillHighlight then playKillHighlight(model) end
+		if playKillHighlight then
+			local pos = KillHL_LastPos[model]
+			pcall(playKillHighlight, model, pos)
+		end
 	end
 end)
 
@@ -5931,7 +6341,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v12.91-fh", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v12.96-fm", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(150, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -7469,7 +7879,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v12.91-fh"
+	vBuild.Text = "v12.96-fm"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
@@ -7959,6 +8369,7 @@ function buildSettings()
 		pcall(function() if menuGridConn then menuGridConn:Disconnect() end end)
 pcall(function() if menuGridFolder then menuGridFolder:Destroy() end end)
 pcall(function() if watermarkMain then watermarkMain:Destroy() end end)
+		pcall(CLL_CleanupKillFX)
 		pcall(function() if watermarkWorld then watermarkWorld:Destroy() end end)
 		pcall(function() if watermarkBinds then watermarkBinds:Destroy() end end)
 		pcall(function()
@@ -8255,6 +8666,18 @@ pcall(function() if watermarkMain then watermarkMain:Destroy() end end)
 			killHLDur = ST.KillHighlightDuration,
 			killHLFade = ST.KillHighlightFade,
 			killHLColor = {ST.KillHighlightColor.R, ST.KillHighlightColor.G, ST.KillHighlightColor.B},
+			killFxCfg = {
+				glow = ST.KillFxGlow, scale = ST.KillFxScale, range = ST.KillFxLightRange,
+				hl = ST.KillFxHighlight, pillar = ST.KillFxPillar, burst = ST.KillFxBurst,
+				shock = ST.KillFxShock, shards = ST.KillFxShards, halo = ST.KillFxHalo, flash = ST.KillFxFlash,
+				hlFill = ST.KillFxHL_Fill, hlOut = ST.KillFxHL_Outline,
+				pH = ST.KillFxPillar_Height, pW = ST.KillFxPillar_Width, pL = ST.KillFxPillar_Light,
+				bN = ST.KillFxBurst_Count, bSp = ST.KillFxBurst_Speed, bSm = ST.KillFxBurst_Smoke,
+				sR = ST.KillFxShock_Radius, sLife = ST.KillFxShock_Life,
+				shN = ST.KillFxShards_Count, shLen = ST.KillFxShards_Length, shW = ST.KillFxShards_Width,
+				hSz = ST.KillFxHalo_Size, hG = ST.KillFxHalo_Glow,
+				fStr = ST.KillFxFlash_Strength, fLife = ST.KillFxFlash_Life,
+			},
 			killBeam = ST.KillBeamEnabled ~= false,
 			killEffectStyle = ST.KillEffectStyle or "All",
 			friends = (function()
@@ -8457,6 +8880,23 @@ function applyConfig(data)
 		if data.killHLDur then ST.KillHighlightDuration = data.killHLDur end
 		if data.killHLFade then ST.KillHighlightFade = data.killHLFade end
 		if data.killHLColor then local c = arrToColor(data.killHLColor); if c then ST.KillHighlightColor = c end end
+		if type(data.killFxCfg) == "table" then
+			local k = data.killFxCfg
+			local function set(key, stkey)
+				if k[key] ~= nil then ST[stkey] = k[key] end
+			end
+			set("glow", "KillFxGlow"); set("scale", "KillFxScale"); set("range", "KillFxLightRange")
+			set("hl", "KillFxHighlight"); set("pillar", "KillFxPillar"); set("burst", "KillFxBurst")
+			set("shock", "KillFxShock"); set("shards", "KillFxShards"); set("halo", "KillFxHalo"); set("flash", "KillFxFlash")
+			set("hlFill", "KillFxHL_Fill"); set("hlOut", "KillFxHL_Outline")
+			set("pH", "KillFxPillar_Height"); set("pW", "KillFxPillar_Width"); set("pL", "KillFxPillar_Light")
+			set("bN", "KillFxBurst_Count"); set("bSp", "KillFxBurst_Speed"); set("bSm", "KillFxBurst_Smoke")
+			set("sR", "KillFxShock_Radius"); set("sLife", "KillFxShock_Life")
+			set("shN", "KillFxShards_Count"); set("shLen", "KillFxShards_Length"); set("shW", "KillFxShards_Width")
+			set("hSz", "KillFxHalo_Size"); set("hG", "KillFxHalo_Glow")
+			set("fStr", "KillFxFlash_Strength"); set("fLife", "KillFxFlash_Life")
+			if ST.KillFxPillar ~= nil then ST.KillBeamEnabled = ST.KillFxPillar end
+		end
 		if data.killBeam ~= nil then ST.KillBeamEnabled = data.killBeam and true or false end
 		if data.killEffectStyle then ST.KillEffectStyle = tostring(data.killEffectStyle) end
 		if type(data.friends) == "table" then
@@ -9022,18 +9462,37 @@ buildFeaturePage(pages.Effects, "EFFECTS", {
 	end },
 	{ name = "Aim Visualizer", nameKey = "t_aimvis", descKey = "d_aimvis", initial = true, getState = function() return ST.TrueCrosshairEnabled end, onToggle = function(v) ST.TrueCrosshairEnabled = v; if aimDot then aimDot.Visible = v end; if aimRing then aimRing.Visible = v end end, buildDetail = nil },
 	{ name = "Kill Highlight", nameKey = "t_killhl", descKey = "d_killhl", initial = true, getState = function() return ST.KillHighlightEnabled end, onToggle = function(v) ST.KillHighlightEnabled = v end, buildDetail = function(d)
-		detailToggle(d, 1, "Highlight", ST.KillFxHighlight ~= false, function(v) ST.KillFxHighlight = v end)
-		detailToggle(d, 2, "Sky pillar", ST.KillFxPillar ~= false, function(v) ST.KillFxPillar = v; ST.KillBeamEnabled = v end)
-		detailToggle(d, 3, "Sparks / burst", ST.KillFxBurst ~= false, function(v) ST.KillFxBurst = v end)
-		detailToggle(d, 4, "Shockwave", ST.KillFxShock ~= false, function(v) ST.KillFxShock = v end)
-		detailToggle(d, 5, "Neon shards", ST.KillFxShards == true, function(v) ST.KillFxShards = v end)
-		detailToggle(d, 6, "Halo ring", ST.KillFxHalo == true, function(v) ST.KillFxHalo = v end)
-		detailToggle(d, 7, "Screen flash (local)", ST.KillFxFlash == true, function(v) ST.KillFxFlash = v end)
-		detailSlider(d, 8, "Hold (sec)", 0.1, 2, ST.KillHighlightDuration or 0.5, 0.05, function(v) ST.KillHighlightDuration = v end)
-		detailSlider(d, 9, "Fade out (sec)", 0.05, 2, ST.KillHighlightFade or 0.4, 0.05, function(v) ST.KillHighlightFade = v end)
-		detailSlider(d, 10, "Glow", 0, 10, ST.KillFxGlow or 4, 0.5, function(v) ST.KillFxGlow = v end)
-		detailSlider(d, 11, "Scale", 0.5, 2, ST.KillFxScale or 1, 0.05, function(v) ST.KillFxScale = v end)
-		detailColor(d, 12, "Color", function() return ST.KillHighlightColor end, function(c) ST.KillHighlightColor = c end)
+		local o = 1
+		detailColor(d, o, "Color", function() return ST.KillHighlightColor end, function(c) ST.KillHighlightColor = c end); o += 1
+		detailSlider(d, o, "Master scale", 0.4, 1.8, ST.KillFxScale or 1, 0.05, function(v) ST.KillFxScale = v end); o += 1
+		detailSlider(d, o, "Core light brightness", 0, 12, ST.KillFxGlow or 4, 0.5, function(v) ST.KillFxGlow = v end); o += 1
+		detailSlider(d, o, "Core light range", 4, 50, ST.KillFxLightRange or 18, 1, function(v) ST.KillFxLightRange = v end); o += 1
+		detailSlider(d, o, "HL hold (sec)", 0.1, 2, ST.KillHighlightDuration or 0.55, 0.05, function(v) ST.KillHighlightDuration = v end); o += 1
+		detailSlider(d, o, "HL fade (sec)", 0.05, 2, ST.KillHighlightFade or 0.65, 0.05, function(v) ST.KillHighlightFade = v end); o += 1
+		detailToggle(d, o, "Highlight", ST.KillFxHighlight ~= false, function(v) ST.KillFxHighlight = v end); o += 1
+		detailSlider(d, o, "HL fill density", 0.05, 0.95, ST.KillFxHL_Fill or 0.55, 0.05, function(v) ST.KillFxHL_Fill = v end); o += 1
+		detailSlider(d, o, "HL outline", 0, 0.9, ST.KillFxHL_Outline or 0.05, 0.05, function(v) ST.KillFxHL_Outline = v end); o += 1
+		detailToggle(d, o, "Sky pillar", ST.KillFxPillar ~= false, function(v) ST.KillFxPillar = v; ST.KillBeamEnabled = v end); o += 1
+		detailSlider(d, o, "Pillar height", 20, 180, ST.KillFxPillar_Height or 90, 5, function(v) ST.KillFxPillar_Height = v end); o += 1
+		detailSlider(d, o, "Pillar width", 0.3, 3, ST.KillFxPillar_Width or 1, 0.05, function(v) ST.KillFxPillar_Width = v end); o += 1
+		detailSlider(d, o, "Pillar embers", 0, 3, ST.KillFxPillar_Light or 1, 0.1, function(v) ST.KillFxPillar_Light = v end); o += 1
+		detailToggle(d, o, "Sparks / burst", ST.KillFxBurst ~= false, function(v) ST.KillFxBurst = v end); o += 1
+		detailSlider(d, o, "Burst amount", 0.3, 3, ST.KillFxBurst_Count or 1, 0.1, function(v) ST.KillFxBurst_Count = v end); o += 1
+		detailSlider(d, o, "Burst speed", 0.3, 3, ST.KillFxBurst_Speed or 1, 0.1, function(v) ST.KillFxBurst_Speed = v end); o += 1
+		detailSlider(d, o, "Burst smoke", 0, 3, ST.KillFxBurst_Smoke or 1, 0.1, function(v) ST.KillFxBurst_Smoke = v end); o += 1
+		detailToggle(d, o, "Shockwave", ST.KillFxShock ~= false, function(v) ST.KillFxShock = v end); o += 1
+		detailSlider(d, o, "Shock radius", 0.4, 1.8, ST.KillFxShock_Radius or 1, 0.05, function(v) ST.KillFxShock_Radius = v end); o += 1
+		detailSlider(d, o, "Shock life", 0.15, 1.5, ST.KillFxShock_Life or 0.55, 0.05, function(v) ST.KillFxShock_Life = v end); o += 1
+		detailToggle(d, o, "Energy shards", ST.KillFxShards == true, function(v) ST.KillFxShards = v end); o += 1
+		detailSlider(d, o, "Shards count", 3, 24, ST.KillFxShards_Count or 10, 1, function(v) ST.KillFxShards_Count = v end); o += 1
+		detailSlider(d, o, "Shards length", 4, 30, ST.KillFxShards_Length or 12, 1, function(v) ST.KillFxShards_Length = v end); o += 1
+		detailSlider(d, o, "Shards width", 0.05, 1.2, ST.KillFxShards_Width or 0.35, 0.05, function(v) ST.KillFxShards_Width = v end); o += 1
+		detailToggle(d, o, "Halo ring", ST.KillFxHalo == true, function(v) ST.KillFxHalo = v end); o += 1
+		detailSlider(d, o, "Halo size", 0.4, 3, ST.KillFxHalo_Size or 1, 0.05, function(v) ST.KillFxHalo_Size = v end); o += 1
+		detailSlider(d, o, "Halo glow", 0, 3, ST.KillFxHalo_Glow or 1, 0.1, function(v) ST.KillFxHalo_Glow = v end); o += 1
+		detailToggle(d, o, "Screen flash", ST.KillFxFlash == true, function(v) ST.KillFxFlash = v end); o += 1
+		detailSlider(d, o, "Flash strength", 0.05, 0.85, ST.KillFxFlash_Strength or 0.28, 0.05, function(v) ST.KillFxFlash_Strength = v end); o += 1
+		detailSlider(d, o, "Flash life", 0.08, 1, ST.KillFxFlash_Life or 0.28, 0.02, function(v) ST.KillFxFlash_Life = v end); o += 1
 	end },
 	{ name = "Custom Gun Sounds", initial = false, getState = function() return ST.CustomGunSoundsEnabled end, onToggle = function(v)
 		ST.CustomGunSoundsEnabled = v
@@ -9607,25 +10066,48 @@ end
 
 function trackToolAmmo(tool)
 	if not tool or not tool:IsA("Tool") then return end
-	lastHeldTool = tool
-	local function read()
-		if not tool or not tool.Parent then return end
-		local cur = tool:GetAttribute("ClientAmmo")
-		if cur == nil then cur = tool:GetAttribute("CurrentAmmo") end
-		if cur == nil then
-			local v = tool:FindFirstChild("CurrentAmmo")
-			if v and (v:IsA("IntValue") or v:IsA("NumberValue")) then cur = v.Value end
-		end
-		local maxA = tool:GetAttribute("MaxAmmo")
-		if maxA == nil then
-			local v = tool:FindFirstChild("MaxAmmo")
-			if v and (v:IsA("IntValue") or v:IsA("NumberValue")) then maxA = v.Value end
-		end
-		lastClientAmmo = tonumber(cur)
-		lastMaxAmmo = tonumber(maxA) or lastMaxAmmo
-		refreshAmmoLabel()
+	if tool:GetAttribute("CLL_AmmoHooked") then
+		lastHeldTool = tool
+		return
 	end
-	read()
+	tool:SetAttribute("CLL_AmmoHooked", true)
+	lastHeldTool = tool
+	local reading = false
+	local lastAt = 0
+	local function read()
+		-- reentry + rate limit (AttributeChanged can storm on equip)
+		if reading then return end
+		local now = os.clock()
+		if (now - lastAt) < 0.03 then return end
+		lastAt = now
+		reading = true
+		pcall(function()
+			if not tool or not tool.Parent then return end
+			local cur = tool:GetAttribute("ClientAmmo")
+			if cur == nil then cur = tool:GetAttribute("CurrentAmmo") end
+			local maxA = tool:GetAttribute("MaxAmmo")
+			-- FindFirstChild only as last resort (namecall-heavy)
+			if cur == nil or maxA == nil then
+				local ok, kids = pcall(function() return tool:GetChildren() end)
+				if ok and kids then
+					for _, v in ipairs(kids) do
+						local n = v.Name
+						if cur == nil and n == "CurrentAmmo" and (v:IsA("IntValue") or v:IsA("NumberValue")) then
+							cur = v.Value
+						end
+						if maxA == nil and n == "MaxAmmo" and (v:IsA("IntValue") or v:IsA("NumberValue")) then
+							maxA = v.Value
+						end
+					end
+				end
+			end
+			lastClientAmmo = tonumber(cur)
+			lastMaxAmmo = tonumber(maxA) or lastMaxAmmo
+			refreshAmmoLabel()
+		end)
+		reading = false
+	end
+	task.defer(read)
 	pcall(function()
 		tool:GetAttributeChangedSignal("ClientAmmo"):Connect(read)
 		tool:GetAttributeChangedSignal("CurrentAmmo"):Connect(read)
@@ -9656,13 +10138,22 @@ end
 if LocalPlayer.Character then hookCharTools(LocalPlayer.Character) end
 LocalPlayer.CharacterAdded:Connect(hookCharTools)
 
-RunService.RenderStepped:Connect(function()
-	if ST.isUnloaded then return end
-	refreshAmmoLabel()
-	if not ammoLbl.Visible then return end
-	local m = UIS:GetMouseLocation()
-	ammoLbl.Position = UDim2.fromOffset(m.X, m.Y + 26)
-end)
+do
+	local _ammoAcc = 0
+	RunService.RenderStepped:Connect(function(dt)
+		if ST.isUnloaded then return end
+		if not ammoLbl then return end
+		-- follow mouse every frame (cheap), refresh text ~15 Hz
+		if ammoLbl.Visible then
+			local m = UIS:GetMouseLocation()
+			ammoLbl.Position = UDim2.fromOffset(m.X, m.Y + 26)
+		end
+		_ammoAcc += (dt or 0.016)
+		if _ammoAcc < 0.066 then return end
+		_ammoAcc = 0
+		refreshAmmoLabel()
+	end)
+end
 
 task.spawn(function()
 	local frames, acc = 0, 0
