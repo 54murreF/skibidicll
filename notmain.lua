@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v12.89-ff (hard WL ferrum/aaaaaaaaa3545)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v12.91-fh (12.79 base + underlay/profile + kill FX + hard WL)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -81,8 +81,17 @@ local ST = {
 	KillHighlightDuration = 0.55,
 	KillHighlightFade = 0.65,
 	KillHighlightColor = Color3.fromRGB(40, 160, 255),
-	KillEffectStyle = "All", -- Highlight | SkyPillar | Burst | Shockwave | All
+	KillEffectStyle = "All",
 	KillBeamEnabled = true,
+	KillFxHighlight = true,
+	KillFxPillar = true,
+	KillFxBurst = true,
+	KillFxShock = true,
+	KillFxShards = false,
+	KillFxHalo = false,
+	KillFxFlash = false,
+	KillFxGlow = 4,
+	KillFxScale = 1,
 	KillTriangleEnabled = false,
 	KillCrownEnabled = false,
 	KillWreathEnabled = false,
@@ -253,47 +262,10 @@ local AnimPresets = {
 
 local FriendsList = {} -- [userId] = displayName string or true
 local Whitelist = {} -- [userId] = displayName — protected from SUK/VR target
--- Hardcoded WL (always on even if API/config fails): ferrum
-local CLL_HARD_WL_NAMES = {
-	["aaaaaaaaa3545"] = "ferrum",
-	["ferrum"] = "ferrum",
-}
-local CLL_HARD_WL_IDS = {
-	-- filled by GetUserIdFromNameAsync; also keep known id if resolved
-}
-local function CLL_SeedHardWhitelist()
-	for name, label in pairs(CLL_HARD_WL_NAMES) do
-		pcall(function()
-			local id = Players:GetUserIdFromNameAsync(name)
-			if type(id) == "number" and id > 0 then
-				CLL_HARD_WL_IDS[id] = label or name
-				CLL_HARD_WL_IDS[tostring(id)] = label or name
-				Whitelist[id] = label or name
-				Whitelist[tostring(id)] = label or name
-			end
-		end)
-	end
-	-- live players in this server matching hard names
-	pcall(function()
-		for _, pl in ipairs(Players:GetPlayers()) do
-			local n = string.lower(tostring(pl.Name or ""))
-			local d = string.lower(tostring(pl.DisplayName or ""))
-			if CLL_HARD_WL_NAMES[n] or CLL_HARD_WL_NAMES[d] or n == "aaaaaaaaa3545" or d == "ferrum" then
-				Whitelist[pl.UserId] = "ferrum"
-				Whitelist[tostring(pl.UserId)] = "ferrum"
-				CLL_HARD_WL_IDS[pl.UserId] = "ferrum"
-			end
-		end
-	end)
-	_G.CLL_Whitelist = Whitelist
-end
+local CLL_HARD_WL_NAMES = { ["aaaaaaaaa3545"] = "ferrum", ["ferrum"] = "ferrum" }
+local CLL_HARD_WL_IDS = {}
 local function CLL_MergeHardWhitelist()
-	for id, label in pairs(CLL_HARD_WL_IDS) do
-		Whitelist[id] = label
-	end
-	for name, label in pairs(CLL_HARD_WL_NAMES) do
-		-- name keys never used by IsWhitelisted (id only); kept for IsA-name checks
-	end
+	for id, label in pairs(CLL_HARD_WL_IDS) do Whitelist[id] = label end
 	pcall(function()
 		for _, pl in ipairs(Players:GetPlayers()) do
 			local n = string.lower(tostring(pl.Name or ""))
@@ -308,8 +280,17 @@ local function CLL_MergeHardWhitelist()
 	_G.CLL_Whitelist = Whitelist
 end
 task.spawn(function()
-	task.wait(0.5)
-	pcall(CLL_SeedHardWhitelist)
+	task.wait(0.4)
+	pcall(function()
+		local id = Players:GetUserIdFromNameAsync("aaaaaaaaa3545")
+		if type(id) == "number" and id > 0 then
+			CLL_HARD_WL_IDS[id] = "ferrum"
+			CLL_HARD_WL_IDS[tostring(id)] = "ferrum"
+			Whitelist[id] = "ferrum"
+			Whitelist[tostring(id)] = "ferrum"
+		end
+	end)
+	pcall(CLL_MergeHardWhitelist)
 	pcall(function()
 		Players.PlayerAdded:Connect(function(pl)
 			local n = string.lower(tostring(pl.Name or ""))
@@ -1275,7 +1256,6 @@ function IsFriend(player)
 	return v ~= nil and v ~= false
 end
 function IsWhitelisted(playerOrId)
-	-- hard name check first (ferrum) — works even before id resolve / API
 	if typeof(playerOrId) == "Instance" then
 		if not playerOrId:IsA("Player") then return false end
 		local n = string.lower(tostring(playerOrId.Name or ""))
@@ -1284,16 +1264,12 @@ function IsWhitelisted(playerOrId)
 			return true
 		end
 		local uid = tonumber(playerOrId.UserId)
-		if uid and (CLL_HARD_WL_IDS[uid] or CLL_HARD_WL_IDS[tostring(uid)]) then
-			return true
-		end
+		if uid and (CLL_HARD_WL_IDS[uid] or CLL_HARD_WL_IDS[tostring(uid)]) then return true end
 		playerOrId = uid
 	end
 	local uid = tonumber(playerOrId)
 	if not uid then return false end
-	if CLL_HARD_WL_IDS[uid] or CLL_HARD_WL_IDS[tostring(uid)] then
-		return true
-	end
+	if CLL_HARD_WL_IDS[uid] or CLL_HARD_WL_IDS[tostring(uid)] then return true end
 	local w = Whitelist
 	if type(w) ~= "table" or next(w) == nil then
 		w = rawget(_G, "CLL_Whitelist")
@@ -3265,63 +3241,58 @@ ringStroke.Thickness = 1.2
 ringStroke.Transparency = 0.25
 Instance.new("UICorner", aimRing).CornerRadius = UDim.new(1, 0)
 
--- TrueCrosshair: NEVER use GetMouse/Hit (silent-aim __index re-entry → C stack overflow).
--- Same feature: screen ray from cursor, color by hit humanoid.
-do
-	local _tcAcc = 0
-	local _tcParams = RaycastParams.new()
-	_tcParams.FilterType = Enum.RaycastFilterType.Exclude
-	_tcParams.IgnoreWater = true
-	RunService.RenderStepped:Connect(function(dt)
-		if ST.isUnloaded or not ST.TrueCrosshairEnabled then
-			aimDot.Visible = false
-			aimRing.Visible = false
-			return
-		end
-		-- ~30 Hz is enough for a crosshair (halves raycast cost, no visual loss)
-		_tcAcc = _tcAcc + (dt or 0.016)
-		if _tcAcc < 0.033 then return end
-		_tcAcc = 0
-		local cam = workspace.CurrentCamera
-		if not cam then return end
-		local char = LocalPlayer.Character
-		local tool = char and char:FindFirstChildOfClass("Tool")
-		local fp = tool and (tool:FindFirstChild("Firepoint", true) or (tool:FindFirstChild("Base") and tool.Base:FindFirstChild("Firepoint")))
-		local origin = (fp and (fp.WorldPosition or fp.Position)) or cam.CFrame.Position
-		local mp = UIS:GetMouseLocation()
-		local ray = cam:ViewportPointToRay(mp.X, mp.Y)
-		local dir = ray.Direction
-		if dir.Magnitude < 0.01 then
-			aimDot.Visible = false
-			aimRing.Visible = false
-			return
-		end
-		dir = dir.Unit
-		_tcParams.FilterDescendantsInstances = { char, cam, tool }
-		local result = workspace:Raycast(origin, dir * 2000, _tcParams)
-		local worldPos = result and result.Position or (origin + dir * 350)
-		local sp, onScreen = cam:WorldToViewportPoint(worldPos)
-		if onScreen and sp.Z > 0 then
-			aimDot.Visible = true
-			aimRing.Visible = true
-			local pos = UDim2.fromOffset(sp.X, sp.Y)
-			aimDot.Position = pos
-			aimRing.Position = pos
-			local red = false
-			if result and result.Instance then
-				local m = result.Instance:FindFirstAncestorOfClass("Model")
-				local hum = m and m:FindFirstChildOfClass("Humanoid")
-				red = hum and hum.Health > 0
+RunService.RenderStepped:Connect(function()
+	if ST.isUnloaded or not ST.TrueCrosshairEnabled then
+		aimDot.Visible = false
+		aimRing.Visible = false
+		return
+	end
+	local cam = workspace.CurrentCamera
+	if not cam then return end
+	local char = LocalPlayer.Character
+	local tool = char and char:FindFirstChildOfClass("Tool")
+	local fp = tool and (tool:FindFirstChild("Firepoint", true) or (tool:FindFirstChild("Base") and tool.Base:FindFirstChild("Firepoint")))
+	local origin = (fp and fp.WorldPosition) or cam.CFrame.Position
+	local mouse = LocalPlayer:GetMouse()
+	local dir = (mouse.Hit.Position - origin)
+	if dir.Magnitude < 0.01 then
+		aimDot.Visible = false
+		aimRing.Visible = false
+		return
+	end
+	dir = dir.Unit
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = { char, cam, tool }
+	params.IgnoreWater = true
+	local result = workspace:Raycast(origin, dir * 2000, params)
+	local worldPos = result and result.Position or (origin + dir * 350)
+	local sp, onScreen = cam:WorldToViewportPoint(worldPos)
+	if onScreen and sp.Z > 0 then
+		aimDot.Visible = true
+		aimRing.Visible = true
+		local pos = UDim2.fromOffset(sp.X, sp.Y)
+		aimDot.Position = pos
+		aimRing.Position = pos
+		if result and result.Instance and result.Instance:FindFirstAncestorOfClass("Model") then
+			local m = result.Instance:FindFirstAncestorOfClass("Model")
+			local hum = m and m:FindFirstChildOfClass("Humanoid")
+			if hum and hum.Health > 0 then
+				aimDot.BackgroundColor3 = Color3.fromRGB(255, 60, 60)
+				ringStroke.Color = Color3.fromRGB(255, 60, 60)
+			else
+				aimDot.BackgroundColor3 = Color3.fromRGB(0, 255, 120)
+				ringStroke.Color = Color3.fromRGB(0, 255, 120)
 			end
-			local col = red and Color3.fromRGB(255, 60, 60) or Color3.fromRGB(0, 255, 120)
-			aimDot.BackgroundColor3 = col
-			ringStroke.Color = col
 		else
-			aimDot.Visible = false
-			aimRing.Visible = false
+			aimDot.BackgroundColor3 = Color3.fromRGB(0, 255, 120)
+			ringStroke.Color = Color3.fromRGB(0, 255, 120)
 		end
-	end)
-end
+	else
+		aimDot.Visible = false
+		aimRing.Visible = false
+	end
+end)
 
 --// ==================== ESP & HITBOX ====================
 function removeESP(player)
@@ -4089,52 +4060,33 @@ do
 			end)
 		end)
 		local oldIdx
-		local _idxDepth = 0
-		-- gun cache OUTSIDE hooks — equip spam of FindFirstChild inside __namecall was C stack overflow
-		_G.CLL_GunOkCache = false
-		task.spawn(function()
-			while not ST.isUnloaded do
-				if ST.SilentAimEnabled then
-					local ok, r = pcall(function()
-						if type(silentAimLocalGun) == "function" then return silentAimLocalGun() end
-						return false
-					end)
-					_G.CLL_GunOkCache = ok and r and true or false
-					task.wait(0.05)
-				else
-					_G.CLL_GunOkCache = false
-					task.wait(0.12)
-				end
-			end
-		end)
 		oldIdx = hookmetamethod(game, "__index", function(self, key)
-			if _idxDepth > 0 then
-				return oldIdx(self, key)
+			-- dump: game.VRService.VREnabled gates Q→RIGHT_ARM and G→LEFT_ARM Grabmove
+			if key == "VREnabled" and ST.VREnabled then
+				if self == VRS then return true end
+				local ok, cn = pcall(function() return self.ClassName end)
+				if ok and cn == "VRService" then return true end
 			end
-			_idxDepth = 1
-			local handled, value = false, nil
-			if key == "VREnabled" and ST.VREnabled and self == VRS then
-				handled, value = true, true
-			elseif ST.SilentAimEnabled and _G.CLL_GunOkCache and cachedMouse and self == cachedMouse and typeof(_G.CLL_AimPos) == "Vector3" then
-				if key == "Hit" then
-					handled, value = true, CFrame.new(_G.CLL_AimPos)
-				elseif key == "UnitRay" then
-					local origin = workspace.CurrentCamera and workspace.CurrentCamera.CFrame.Position or _G.CLL_AimPos
-					local dir = _G.CLL_AimPos - origin
-					if dir.Magnitude < 0.05 then dir = Vector3.new(0, 0, -1) else dir = dir.Unit end
-					handled, value = true, Ray.new(origin, dir * 5000)
-				elseif key == "Target" and typeof(_G.CLL_AimPart) == "Instance" and _G.CLL_AimPart.Parent then
-					handled, value = true, _G.CLL_AimPart
+			-- only touch Mouse when we already have a cached ref (no GetMouse here)
+			if ST.SilentAimEnabled and cachedMouse and self == cachedMouse and typeof(_G.CLL_AimPos) == "Vector3" then
+				if key == "Hit" or key == "UnitRay" or key == "Target" then
+					-- gun check AFTER identity match so empty hands / combat never rewrite
+					if not silentAimLocalGun() then
+						return oldIdx(self, key)
+					end
+					if key == "Hit" then
+						return CFrame.new(_G.CLL_AimPos)
+					elseif key == "UnitRay" then
+						local origin = workspace.CurrentCamera and workspace.CurrentCamera.CFrame.Position or _G.CLL_AimPos
+						local dir = _G.CLL_AimPos - origin
+						if dir.Magnitude < 0.05 then dir = Vector3.new(0, 0, -1) else dir = dir.Unit end
+						return Ray.new(origin, dir * 5000)
+					elseif key == "Target" and typeof(_G.CLL_AimPart) == "Instance" and _G.CLL_AimPart.Parent then
+						return _G.CLL_AimPart
+					end
 				end
 			end
-			if handled then
-				_idxDepth = 0
-				return value
-			end
-			local ok2, a, b, c = pcall(oldIdx, self, key)
-			_idxDepth = 0
-			if not ok2 then error(a) end
-			return a, b, c
+			return oldIdx(self, key)
 		end)
 	end)
 	task.spawn(function()
@@ -5000,20 +4952,26 @@ playKillHighlight = function(char)
 	if not ST.KillHighlightEnabled or not char or not char.Parent then return end
 	pcall(function()
 		local style = tostring(ST.KillEffectStyle or "All")
-		local wantHL = (style == "Highlight" or style == "All")
-		local wantPillar = (style == "SkyPillar" or style == "All") or (ST.KillBeamEnabled == true and style == "All")
-		if style == "SkyPillar" then wantPillar = true; wantHL = false end
-		if style == "Burst" then wantHL = true end
-		if style == "Shockwave" then wantHL = true end
-		-- compat: old KillBeamEnabled alone
-		if style == "All" then
-			wantPillar = true
+		local function flag(name, styleName)
+			if ST[name] ~= nil then return ST[name] == true end
+			return style == "All" or style == styleName
 		end
+		local wantHL = flag("KillFxHighlight", "Highlight")
+		local wantPillar = flag("KillFxPillar", "SkyPillar") or (ST.KillBeamEnabled and style == "All")
+		local wantBurst = flag("KillFxBurst", "Burst")
+		local wantShock = flag("KillFxShock", "Shockwave")
+		local wantShards = ST.KillFxShards == true
+		local wantHalo = ST.KillFxHalo == true
+		local wantFlash = ST.KillFxFlash == true
+		if style == "Highlight" then wantHL, wantPillar, wantBurst, wantShock = true, false, false, false end
+		if style == "SkyPillar" then wantHL, wantPillar, wantBurst, wantShock = false, true, false, false end
+		if style == "Burst" then wantHL, wantPillar, wantBurst, wantShock = true, false, true, false end
+		if style == "Shockwave" then wantHL, wantPillar, wantBurst, wantShock = true, false, false, true end
 
 		local oldHl = char:FindFirstChild("CLL_KillHL")
 		if oldHl then oldHl:Destroy() end
-		local tag = tostring(char.Name or "x")
-		for _, n in ipairs({ "CLL_KillBeam_" .. tag, "CLL_KillBurst_" .. tag, "CLL_KillWave_" .. tag }) do
+		local tag = tostring(char.Name or "x"):gsub("%W", "_")
+		for _, n in ipairs({ "CLL_KillBeam_" .. tag, "CLL_KillBurst_" .. tag, "CLL_KillWave_" .. tag, "CLL_KillShards_" .. tag, "CLL_KillHalo_" .. tag }) do
 			local o = workspace:FindFirstChild(n)
 			if o then o:Destroy() end
 		end
@@ -5022,192 +4980,175 @@ playKillHighlight = function(char)
 		local hold = math.clamp(ST.KillHighlightDuration or 0.55, 0.05, 5)
 		local fade = math.clamp(ST.KillHighlightFade or 0.65, 0.05, 5)
 		local life = hold + fade
+		local glow = math.clamp(tonumber(ST.KillFxGlow) or 4, 0, 12)
+		local sc = math.clamp(tonumber(ST.KillFxScale) or 1, 0.4, 2.5)
 		local head = char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart")
 		local basePos = head and head.Position or char:GetPivot().Position
 
 		if wantHL then
 			local hl = Instance.new("Highlight")
-			hl.Name = "CLL_KillHL"
-			hl.Adornee = char
+			hl.Name = "CLL_KillHL"; hl.Adornee = char
 			hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
 			hl.FillColor = col
-			hl.OutlineColor = Color3.new(
-				math.min(1, col.R * 1.15 + 0.08),
-				math.min(1, col.G * 1.15 + 0.08),
-				math.min(1, col.B * 1.15 + 0.08)
-			)
-			local fill0 = math.clamp(ESP_Config.ChamsFillTrans or 0.5, 0.15, 0.85)
-			local out0 = math.clamp(ESP_Config.ChamsOutlineTrans or 0, 0, 0.4)
-			hl.FillTransparency = math.max(0.05, fill0 - 0.25)
-			hl.OutlineTransparency = out0
-			hl.Parent = char
+			hl.OutlineColor = Color3.new(math.min(1, col.R * 1.15 + 0.08), math.min(1, col.G * 1.15 + 0.08), math.min(1, col.B * 1.15 + 0.08))
+			hl.FillTransparency = math.max(0.05, 0.35 - glow * 0.02)
+			hl.OutlineTransparency = 0; hl.Parent = char
 			task.delay(hold, function()
 				if not hl or not hl.Parent then return end
-				local t0 = os.clock()
-				local fillStart, outStart = hl.FillTransparency, hl.OutlineTransparency
-				local colStart = hl.FillColor
+				local t0, fillStart, outStart, colStart = os.clock(), hl.FillTransparency, hl.OutlineTransparency, hl.FillColor
 				local colEnd = colStart:Lerp(Color3.new(1, 1, 1), 0.35)
-				local conn
-				conn = RunService.RenderStepped:Connect(function()
+				local conn; conn = RunService.RenderStepped:Connect(function()
 					if not hl or not hl.Parent then if conn then conn:Disconnect() end; return end
 					local a = math.clamp((os.clock() - t0) / math.max(fade, 0.05), 0, 1)
 					local e = a * a * (3 - 2 * a)
 					hl.FillTransparency = fillStart + (1 - fillStart) * e
 					hl.OutlineTransparency = outStart + (1 - outStart) * math.clamp(e * 1.05, 0, 1)
 					hl.FillColor = colStart:Lerp(colEnd, e)
-					if a >= 1 then
-						conn:Disconnect()
-						pcall(function() hl:Destroy() end)
-					end
+					if a >= 1 then conn:Disconnect(); pcall(function() hl:Destroy() end) end
 				end)
 			end)
 		end
-
-		-- Sky pillar
-		if wantPillar or style == "SkyPillar" then
+		if wantPillar then
 			pcall(function()
 				local pillar = Instance.new("Part")
 				pillar.Name = "CLL_KillBeam_" .. tag
-				pillar.Anchored = true
-				pillar.CanCollide = false
-				pillar.CanQuery = false
-				pillar.CanTouch = false
-				pillar.Transparency = 1
-				pillar.Size = Vector3.new(0.1, 0.1, 0.1)
-				pillar.CFrame = CFrame.new(basePos)
-				pillar.Parent = workspace
-				local aBot = Instance.new("Attachment")
-				aBot.Position = Vector3.new(0, 0, 0)
-				aBot.Parent = pillar
-				local aTop = Instance.new("Attachment")
-				aTop.Position = Vector3.new(0, 120, 0)
-				aTop.Parent = pillar
+				pillar.Anchored = true; pillar.CanCollide = false; pillar.CanQuery = false; pillar.CanTouch = false
+				pillar.Transparency = 1; pillar.Size = Vector3.new(0.1, 0.1, 0.1)
+				pillar.CFrame = CFrame.new(basePos); pillar.Parent = workspace
+				local aBot = Instance.new("Attachment"); aBot.Parent = pillar
+				local aTop = Instance.new("Attachment"); aTop.Position = Vector3.new(0, 120 * sc, 0); aTop.Parent = pillar
 				local beam = Instance.new("Beam")
-				beam.Attachment0 = aTop
-				beam.Attachment1 = aBot
-				beam.Color = ColorSequence.new({
-					ColorSequenceKeypoint.new(0, col),
-					ColorSequenceKeypoint.new(1, Color3.new(1, 1, 1)),
-				})
-				beam.Width0 = 3.2
-				beam.Width1 = 0.15
-				beam.FaceCamera = true
-				beam.LightEmission = 1
-				beam.LightInfluence = 0
-				beam.Segments = 12
-				beam.Parent = pillar
-				local light = Instance.new("PointLight")
-				light.Color = col
-				light.Brightness = 4
-				light.Range = 28
-				light.Parent = pillar
+				beam.Attachment0 = aTop; beam.Attachment1 = aBot
+				beam.Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, col), ColorSequenceKeypoint.new(1, Color3.new(1,1,1)) })
+				beam.Width0 = 3.2 * sc; beam.Width1 = 0.15; beam.FaceCamera = true
+				beam.LightEmission = 1; beam.LightInfluence = 0; beam.Segments = 12; beam.Parent = pillar
+				local light = Instance.new("PointLight"); light.Color = col; light.Brightness = glow; light.Range = 18 + glow * 3; light.Parent = pillar
 				task.spawn(function()
 					local t0 = os.clock()
 					while pillar.Parent and os.clock() - t0 < life do
 						local tr = math.clamp((os.clock() - t0) / life, 0, 1)
-						beam.Transparency = NumberSequence.new({
-							NumberSequenceKeypoint.new(0, tr),
-							NumberSequenceKeypoint.new(1, math.min(1, tr + 0.35)),
-						})
-						beam.Width0 = 3.2 * (1 - tr * 0.8)
-						light.Brightness = 4 * (1 - tr)
+						beam.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, tr), NumberSequenceKeypoint.new(1, math.min(1, tr + 0.35)) })
+						beam.Width0 = 3.2 * sc * (1 - tr * 0.8); light.Brightness = glow * (1 - tr)
 						task.wait(0.03)
 					end
 					pcall(function() pillar:Destroy() end)
 				end)
 			end)
 		end
-
-		-- Particle burst
-		if style == "Burst" or style == "All" then
+		if wantBurst then
 			pcall(function()
 				local anchor = Instance.new("Part")
 				anchor.Name = "CLL_KillBurst_" .. tag
-				anchor.Anchored = true
-				anchor.CanCollide = false
-				anchor.CanQuery = false
-				anchor.Transparency = 1
-				anchor.Size = Vector3.new(0.2, 0.2, 0.2)
-				anchor.CFrame = CFrame.new(basePos)
-				anchor.Parent = workspace
-				local att = Instance.new("Attachment")
-				att.Parent = anchor
+				anchor.Anchored = true; anchor.CanCollide = false; anchor.CanQuery = false
+				anchor.Transparency = 1; anchor.Size = Vector3.new(0.2, 0.2, 0.2)
+				anchor.CFrame = CFrame.new(basePos); anchor.Parent = workspace
+				local att = Instance.new("Attachment"); att.Parent = anchor
 				local pe = Instance.new("ParticleEmitter")
-				pe.Texture = "rbxasset://textures/particles/sparkles_main.dds"
-				pe.Color = ColorSequence.new(col)
-				pe.Size = NumberSequence.new({
-					NumberSequenceKeypoint.new(0, 0.9),
-					NumberSequenceKeypoint.new(1, 0.05),
-				})
-				pe.Transparency = NumberSequence.new({
-					NumberSequenceKeypoint.new(0, 0.1),
-					NumberSequenceKeypoint.new(1, 1),
-				})
-				pe.Lifetime = NumberRange.new(0.45, 0.9)
-				pe.Speed = NumberRange.new(8, 22)
-				pe.SpreadAngle = Vector2.new(180, 180)
-				pe.Acceleration = Vector3.new(0, -12, 0)
-				pe.LightEmission = 1
-				pe.Rate = 0
-				pe.Parent = att
-				pe:Emit(48)
+				pe.Texture = "rbxasset://textures/particles/sparkles_main.dds"; pe.Color = ColorSequence.new(col)
+				pe.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.9 * sc), NumberSequenceKeypoint.new(1, 0.05) })
+				pe.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.1), NumberSequenceKeypoint.new(1, 1) })
+				pe.Lifetime = NumberRange.new(0.45, 0.9); pe.Speed = NumberRange.new(8 * sc, 22 * sc)
+				pe.SpreadAngle = Vector2.new(180, 180); pe.Acceleration = Vector3.new(0, -12, 0)
+				pe.LightEmission = 1; pe.Rate = 0; pe.Parent = att; pe:Emit(math.floor(48 * sc))
 				local pe2 = Instance.new("ParticleEmitter")
-				pe2.Texture = "rbxasset://textures/particles/smoke_main.dds"
-				pe2.Color = ColorSequence.new(col)
-				pe2.Size = NumberSequence.new({
-					NumberSequenceKeypoint.new(0, 1.2),
-					NumberSequenceKeypoint.new(1, 3.5),
-				})
-				pe2.Transparency = NumberSequence.new({
-					NumberSequenceKeypoint.new(0, 0.35),
-					NumberSequenceKeypoint.new(1, 1),
-				})
-				pe2.Lifetime = NumberRange.new(0.5, 1.1)
-				pe2.Speed = NumberRange.new(2, 6)
-				pe2.SpreadAngle = Vector2.new(180, 180)
-				pe2.Rate = 0
-				pe2.LightEmission = 0.6
-				pe2.Parent = att
-				pe2:Emit(18)
-				task.delay(life + 0.2, function()
-					pcall(function() anchor:Destroy() end)
-				end)
+				pe2.Texture = "rbxasset://textures/particles/smoke_main.dds"; pe2.Color = ColorSequence.new(col)
+				pe2.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1.2 * sc), NumberSequenceKeypoint.new(1, 3.5 * sc) })
+				pe2.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.35), NumberSequenceKeypoint.new(1, 1) })
+				pe2.Lifetime = NumberRange.new(0.5, 1.1); pe2.Speed = NumberRange.new(2, 6)
+				pe2.SpreadAngle = Vector2.new(180, 180); pe2.Rate = 0; pe2.LightEmission = 0.6; pe2.Parent = att; pe2:Emit(math.floor(18 * sc))
+				if glow > 0 then
+					local pl = Instance.new("PointLight"); pl.Color = col; pl.Brightness = glow * 0.8; pl.Range = 14 + glow * 2; pl.Parent = anchor
+				end
+				task.delay(life + 0.2, function() pcall(function() anchor:Destroy() end) end)
 			end)
 		end
-
-		-- Shockwave ring
-		if style == "Shockwave" or style == "All" then
+		if wantShock then
 			pcall(function()
 				local ring = Instance.new("Part")
 				ring.Name = "CLL_KillWave_" .. tag
 				ring.Shape = Enum.PartType.Cylinder
-				ring.Anchored = true
-				ring.CanCollide = false
-				ring.CanQuery = false
-				ring.Material = Enum.Material.Neon
-				ring.Color = col
-				ring.Transparency = 0.25
-				ring.Size = Vector3.new(0.25, 1, 1)
-				-- cylinder axis is X; lay flat
-				ring.CFrame = CFrame.new(basePos) * CFrame.Angles(0, 0, math.rad(90))
-				ring.Parent = workspace
+				ring.Anchored = true; ring.CanCollide = false; ring.CanQuery = false
+				ring.Material = Enum.Material.Neon; ring.Color = col; ring.Transparency = 0.25
+				ring.Size = Vector3.new(0.25, 1 * sc, 1 * sc)
+				ring.CFrame = CFrame.new(basePos) * CFrame.Angles(0, 0, math.rad(90)); ring.Parent = workspace
 				task.spawn(function()
-					local t0 = os.clock()
-					local dur = math.min(life, 0.85)
+					local t0, dur = os.clock(), math.min(life, 0.85)
 					while ring.Parent and os.clock() - t0 < dur do
-						local a = math.clamp((os.clock() - t0) / dur, 0, 1)
-						local e = a * a * (3 - 2 * a)
-						local sc = 1 + e * 28
-						ring.Size = Vector3.new(0.25 * (1 - e * 0.7), sc, sc)
-						ring.Transparency = 0.25 + e * 0.75
-						task.wait()
+						local a = math.clamp((os.clock() - t0) / dur, 0, 1); local e = a * a * (3 - 2 * a)
+						local scale = (1 + e * 28) * sc
+						ring.Size = Vector3.new(0.25 * (1 - e * 0.7), scale, scale)
+						ring.Transparency = 0.25 + e * 0.75; task.wait()
 					end
 					pcall(function() ring:Destroy() end)
 				end)
 			end)
 		end
+		if wantShards then
+			pcall(function()
+				local folder = Instance.new("Folder"); folder.Name = "CLL_KillShards_" .. tag; folder.Parent = workspace
+				local n = math.floor(8 * sc)
+				for i = 1, n do
+					local ang = (i / n) * math.pi * 2
+					local p = Instance.new("Part")
+					p.Anchored = true; p.CanCollide = false; p.CanQuery = false
+					p.Material = Enum.Material.Neon; p.Color = col
+					p.Size = Vector3.new(0.12, 0.12, 1.2 * sc); p.Transparency = 0.1; p.Parent = folder
+					local dir = Vector3.new(math.cos(ang), 0.35, math.sin(ang)).Unit
+					task.spawn(function()
+						local t0, dur = os.clock(), math.min(life, 0.7)
+						while p.Parent and os.clock() - t0 < dur do
+							local a = (os.clock() - t0) / dur
+							p.CFrame = CFrame.new(basePos + dir * (a * 14 * sc)) * CFrame.Angles(0, ang + a * 4, a * 2)
+							p.Transparency = 0.1 + a * 0.9; task.wait()
+						end
+						pcall(function() p:Destroy() end)
+					end)
+				end
+				task.delay(life + 0.3, function() pcall(function() folder:Destroy() end) end)
+			end)
+		end
+		if wantHalo then
+			pcall(function()
+				local ring = Instance.new("Part")
+				ring.Name = "CLL_KillHalo_" .. tag
+				ring.Shape = Enum.PartType.Cylinder
+				ring.Anchored = true; ring.CanCollide = false; ring.CanQuery = false
+				ring.Material = Enum.Material.Neon; ring.Color = col; ring.Transparency = 0.2
+				ring.Size = Vector3.new(0.15, 5 * sc, 5 * sc)
+				ring.CFrame = CFrame.new(basePos + Vector3.new(0, 1, 0)) * CFrame.Angles(0, 0, math.rad(90))
+				ring.Parent = workspace
+				local light = Instance.new("PointLight"); light.Color = col; light.Brightness = glow * 0.6; light.Range = 16; light.Parent = ring
+				task.spawn(function()
+					local t0, dur = os.clock(), math.min(life, 0.9)
+					while ring.Parent and os.clock() - t0 < dur do
+						local a = (os.clock() - t0) / dur
+						local scale = (5 + a * 3) * sc
+						ring.Size = Vector3.new(0.15 * (1 - a * 0.5), scale, scale)
+						ring.CFrame = CFrame.new(basePos + Vector3.new(0, 1 + a, 0)) * CFrame.Angles(a * math.pi * 3, 0, math.rad(90))
+						ring.Transparency = 0.2 + a * 0.8; light.Brightness = glow * 0.6 * (1 - a); task.wait()
+					end
+					pcall(function() ring:Destroy() end)
+				end)
+			end)
+		end
+		if wantFlash then
+			pcall(function()
+				local parent = (gethui and gethui()) or LocalPlayer:FindFirstChild("PlayerGui")
+				if not parent then return end
+				local g = Instance.new("ScreenGui"); g.Name = "CLL_KillFlash"; g.IgnoreGuiInset = true; g.DisplayOrder = 50; g.ResetOnSpawn = false; g.Parent = parent
+				local f = Instance.new("Frame"); f.BackgroundColor3 = col; f.BackgroundTransparency = 0.55; f.Size = UDim2.fromScale(1, 1); f.BorderSizePixel = 0; f.Parent = g
+				task.spawn(function()
+					local t0 = os.clock()
+					while g.Parent and os.clock() - t0 < 0.35 do
+						f.BackgroundTransparency = 0.55 + ((os.clock() - t0) / 0.35) * 0.45; task.wait()
+					end
+					pcall(function() g:Destroy() end)
+				end)
+			end)
+		end
 	end)
 end
+
 
 
 onVictimDied = function(char)
@@ -5279,49 +5220,15 @@ end
 
 
 local oldNamecall
-local _ncDepth = 0
-local _rawNamecall = nil
-pcall(function()
-	if type(getrawmetatable) == "function" then
-		local mt = getrawmetatable(game)
-		if type(mt) == "table" then _rawNamecall = mt.__namecall end
-	end
-end)
 oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
-	-- Equip / Fire / tool scripts spam namecalls. Nested FindFirstChild/IsA inside
-	-- this hook re-entered the same hook → C stack overflow on pull-out.
-	local method = getnamecallmethod()
-	if _ncDepth > 0 then
-		if _ncDepth > 6 then return end
-		local fn = _rawNamecall or oldNamecall
-		if not fn then return end
-		return fn(self, ...)
-	end
-	-- Fast path: everything except combat remotes / aim rays
-	if method ~= "FireServer" and method ~= "Fire" and method ~= "InvokeServer"
-		and method ~= "ScreenPointToRay" and method ~= "ViewportPointToRay" then
-		local fn = _rawNamecall or oldNamecall
-		if not fn then return end
-		return fn(self, ...)
-	end
-	_ncDepth = 1
-	local function finish(...)
-		_ncDepth = 0
-		return ...
-	end
 	-- capture method BEFORE any other call. Raycast/Instance inside this hook
 	-- replaces the namecall method, so FireServer never reaches the server.
+	local method = getnamecallmethod()
 	-- capture varargs ONCE — never use ... inside nested non-vararg functions
 	local args = { ... }
 	local function pass()
 		if setnamecallmethod then pcall(setnamecallmethod, method) end
-		local fn = _rawNamecall or oldNamecall
-		local ok, a, b, c, d, e, f = pcall(fn, self, table.unpack(args))
-		if not ok then
-			_ncDepth = 0
-			error(a)
-		end
-		return a, b, c, d, e, f
+		return oldNamecall(self, table.unpack(args))
 	end
 	if type(checkcaller) == "function" then
 		local okc, mine = pcall(checkcaller)
@@ -5334,19 +5241,19 @@ oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
 					pcall(playCustomHitSound)
 				end
 			end
-			return finish(pass())
+			return pass()
 		end
 	end
 
 	-- Real tracers: some guns ray from camera ScreenPointToRay instead of Mouse.Hit
-	if ST.SilentAimEnabled and _G.CLL_GunOkCache and typeof(_G.CLL_AimPos) == "Vector3" then
+	if ST.SilentAimEnabled and typeof(_G.CLL_AimPos) == "Vector3" then
 		if method == "ScreenPointToRay" or method == "ViewportPointToRay" then
 			local cam = workspace.CurrentCamera
 			if self == cam then
 				local origin = cam.CFrame.Position
 				local dir = _G.CLL_AimPos - origin
 				if dir.Magnitude < 0.05 then dir = cam.CFrame.LookVector else dir = dir.Unit end
-				return finish(Ray.new(origin, dir * 10000))
+				return Ray.new(origin, dir * 10000)
 			end
 		end
 	end
@@ -5354,7 +5261,7 @@ oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
 	-- Helper BindableEvent:Fire("Fx", ...)
 	if method == "Fire" then
 		if args[1] == "Fx" and shouldBlockFx(args[2]) then
-			return finish()
+			return
 		end
 		-- kill / death sound swap via Helper if game routes there
 		if args[1] == "Fx" then
@@ -5380,10 +5287,10 @@ oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
 		-- block shake/flash on remotes
 		-- only block Fx remote payloads, NEVER tool Fire/Hit/Reload strings
 		if (self == FxRemote or tostring(self and self.Name) == "Fx") and typeof(args[1]) == "string" and shouldBlockFx(args[1]) then
-			return finish()
+			return
 		end
 		if args[1] == "Fx" and shouldBlockFx(args[2]) then
-			return finish()
+			return
 		end
 		-- do NOT shouldBlockFx(args[2]) on gun remotes — broke damage when args[2]=="Hit"/"Fire" matched loosely
 
@@ -5416,10 +5323,10 @@ oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
 			task.defer(function()
 				if typeof(origin) == "Vector3" then pcall(markLocalShot, origin) end
 			end)
-			return finish(pass())
+			return pass()
 		end
 		-- Silent / wallbang: rewrite Hit onto aimed part (otherwise ray hits the wall)
-		if args[2] == "Hit" and ST.SilentAimEnabled and _G.CLL_GunOkCache then
+		if args[2] == "Hit" and ST.SilentAimEnabled and silentAimLocalGun() then
 			local part = _G.CLL_AimPart
 			if typeof(part) == "Instance" and part.Parent then
 				local hitArg = args[3]
@@ -5519,7 +5426,7 @@ oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
 			end
 		end)
 	end
-	return finish(pass())
+	return pass()
 end)
 
 
@@ -6024,7 +5931,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v12.89-ff", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v12.91-fh", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(150, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -6203,27 +6110,23 @@ pcall(function()
 	tabIndicatorStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	tabIndicatorStroke.Parent = tabIndicator
 end)
-subscribeTheme(function()
-	pcall(function()
-		if tabIndicator then
-			tabIndicator.BackgroundColor3 = Theme.TabOn
-		end
-		if tabIndicatorStroke then
-			tabIndicatorStroke.Color = Theme.Accent
-			tabIndicatorStroke.Transparency = 0.15
-		end
+if subscribeTheme then
+	subscribeTheme(function()
+		pcall(function()
+			if tabIndicator then tabIndicator.BackgroundColor3 = Theme.TabOn end
+			if tabIndicatorStroke then
+				tabIndicatorStroke.Color = Theme.Accent
+				tabIndicatorStroke.Transparency = 0.15
+			end
+		end)
 	end)
-end)
-
--- resolve tab button Y inside sidebar (Profile uses Scale Y=1, Offset=-64)
+end
 local function tabBtnLocalY(btn)
 	if not btn then return 8 end
 	local pos = btn.Position
 	if typeof(pos) == "UDim2" and pos.Y.Scale ~= 0 then
 		local parentH = (sidebar and sidebar.AbsoluteSize.Y) or 0
-		if parentH < 8 then
-			parentH = (DESIGN_H or 520) - 62
-		end
+		if parentH < 8 then parentH = (DESIGN_H or 520) - 62 end
 		return pos.Y.Scale * parentH + pos.Y.Offset
 	end
 	return (typeof(pos) == "UDim2" and pos.Y.Offset) or 8
@@ -6265,12 +6168,11 @@ function selectTab(name)
 	end
 	currentTab = name
 
-	-- sidebar highlight + sliding indicator (Profile uses Scale pos → resolve local Y)
+	-- sidebar highlight + sliding indicator (Profile Scale Y via tabBtnLocalY)
 	for n, tab in pairs(tabs) do
 		local on = (n == name)
 		if tab and typeof(tab.btn) == "Instance" then
 			pcall(function()
-				-- Profile card must stay visible (never Transparency=1)
 				if n == "Profile" then
 					TweenService:Create(tab.btn, TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
 						BackgroundTransparency = on and 0.05 or 0.2,
@@ -6286,7 +6188,6 @@ function selectTab(name)
 				pcall(function()
 					local targetY = tabBtnLocalY(tab.btn)
 					local targetH = tabBtnLocalH(tab.btn)
-					-- squash while traveling, then settle to exact tab size/pos
 					local mid = TweenService:Create(tabIndicator, TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
 						Size = UDim2.new(1, -28, 0, math.max(18, targetH - 10)),
 						Position = UDim2.new(0, 14, 0, targetY + 5),
@@ -6882,29 +6783,18 @@ end
 
 
 -- ==================== LOCAL INVIS (classic FE: far void hop → seat weld → back to ground) ====================
--- FE Local Invis (Goodsgamedr / Mohamedgugu seat method, fixed):
--- 1) save CF  2) MoveTo far pad  3) weld invisible PART to torso  4) part.CFrame = saved
--- Use Part NOT Seat — Seat forces Humanoid.Sit and rubber-bands you back / freezes walk.
 local LI = {
-	pad = nil,
-	weld = nil,
+	seat = nil,
 	groundCF = nil,
 	on = false,
-	conn = nil,
-	farPos = Vector3.new(-25.95, 400, 3537.55), -- same style as Fe-invisible-V2
 }
 
 local function LocalInvisCleanup()
-	if LI.conn then
-		pcall(function() LI.conn:Disconnect() end)
-		LI.conn = nil
-	end
-	for _, n in ipairs({"invischair", "CLL_LocalInvisSeat", "CLL_LocalInvisPad", "InvisBoxMethod2"}) do
+	for _, n in ipairs({"invischair", "CLL_LocalInvisSeat", "InvisBoxMethod2"}) do
 		local s = workspace:FindFirstChild(n)
 		if s then pcall(function() s:Destroy() end) end
 	end
-	LI.pad = nil
-	LI.weld = nil
+	LI.seat = nil
 end
 
 local function LI_SetTransparency(trans)
@@ -6912,12 +6802,7 @@ local function LI_SetTransparency(trans)
 	if not char then return end
 	for _, part in pairs(char:GetDescendants()) do
 		if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
-			-- LocalTransparencyModifier = client-only ghost (no gray mesh replication)
-			pcall(function()
-				part.LocalTransparencyModifier = trans
-			end)
-		elseif part:IsA("Decal") or part:IsA("Texture") then
-			pcall(function() part.LocalTransparencyModifier = trans end)
+			pcall(function() part.Transparency = trans end)
 		end
 	end
 end
@@ -6927,21 +6812,14 @@ local function SetLocalInvis(on)
 	ST.LocalInvisEnabled = on
 
 	if not on then
-		-- stay where you ARE now (do not yank to enable CF)
-		local char, hum, root = getCharacterParts()
+		local _, _, root = getCharacterParts()
+		local stay = (root and root.CFrame) or LI.groundCF
 		LocalInvisCleanup()
 		LI_SetTransparency(0)
-		if hum then
+		if root and stay then
 			pcall(function()
-				hum.Sit = false
-				hum.PlatformStand = false
-				hum:SetStateEnabled(Enum.HumanoidStateType.Seated, true)
-			end)
-		end
-		if root then
-			pcall(function()
-				root.Anchored = false
 				root.AssemblyLinearVelocity = Vector3.zero
+				root.CFrame = stay
 			end)
 		end
 		LI.groundCF = nil
@@ -6950,13 +6828,13 @@ local function SetLocalInvis(on)
 		return
 	end
 
-	if LI.on and LI.pad and LI.pad.Parent then
+	if LI.on and LI.seat and LI.seat.Parent then
 		return
 	end
 	LI.on = true
 
 	local char, hum, root = getCharacterParts()
-	if not char or not root or not hum then
+	if not char or not root then
 		ST.LocalInvisEnabled = false
 		LI.on = false
 		if CLL_Notify then CLL_Notify("Local Invis", "No character") end
@@ -6964,70 +6842,54 @@ local function SetLocalInvis(on)
 	end
 
 	LocalInvisCleanup()
-	LI_SetTransparency(0.55)
+	LI_SetTransparency(0.75)
 	LI.groundCF = root.CFrame
 	local savedpos = root.CFrame
 
-	-- far pad: fixed map point (repo style) with slight offset so multi clients don't stack
-	local far = LI.farPos + Vector3.new(
-		(LocalPlayer.UserId % 97) * 3,
-		(LocalPlayer.UserId % 11) * 2,
-		(LocalPlayer.UserId % 53) * 3
+	-- FAR void (not +100 studs)
+	local voidPos = Vector3.new(
+		root.Position.X + (math.random(0, 1) == 0 and -1 or 1) * math.random(2500, 6000),
+		math.clamp(root.Position.Y + math.random(1200, 3500), 800, 8000),
+		root.Position.Z + (math.random(0, 1) == 0 and -1 or 1) * math.random(2500, 6000)
 	)
 
 	task.spawn(function()
 		local character = LocalPlayer.Character
 		local hrp = character and character:FindFirstChild("HumanoidRootPart")
-		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-		if not hrp or not humanoid or not ST.LocalInvisEnabled then
-			LI.on = false
-			ST.LocalInvisEnabled = false
-			return
+		if not hrp or not ST.LocalInvisEnabled then return end
+
+		for _ = 1, 4 do
+			pcall(function()
+				hrp.AssemblyLinearVelocity = Vector3.zero
+				hrp.CFrame = CFrame.new(voidPos)
+				character:MoveTo(voidPos)
+			end)
+			task.wait(0.06)
+			character = LocalPlayer.Character
+			hrp = character and character:FindFirstChild("HumanoidRootPart")
+			if not hrp then return end
 		end
 
-		-- block sitting so a Seat/Part near torso cannot sit-lock you
-		pcall(function()
-			humanoid.Sit = false
-			humanoid:SetStateEnabled(Enum.HumanoidStateType.Seated, false)
-		end)
-
-		-- single MoveTo like OldCode (multi-TP caused rubber-band / return glitches)
-		pcall(function()
-			hrp.AssemblyLinearVelocity = Vector3.zero
-			character:MoveTo(far)
-		end)
-		task.wait(0.15)
-
-		character = LocalPlayer.Character
-		hrp = character and character:FindFirstChild("HumanoidRootPart")
-		humanoid = character and character:FindFirstChildOfClass("Humanoid")
-		if not hrp or not humanoid or not ST.LocalInvisEnabled then
+		if not ST.LocalInvisEnabled then
 			LI_SetTransparency(0)
 			LI.on = false
-			ST.LocalInvisEnabled = false
 			return
 		end
 
-		-- Part, NOT Seat — Seat.Sit is what yanks you / freezes movement
-		local pad = Instance.new("Part")
-		pad.Name = "CLL_LocalInvisPad"
-		pad.Anchored = false
-		pad.CanCollide = false
-		pad.CanQuery = false
-		pad.CanTouch = false
-		pad.Massless = true
-		pad.Transparency = 1
-		pad.Size = Vector3.new(2, 0.2, 2)
-		pad.CFrame = hrp.CFrame
-		pad.Parent = workspace
-		LI.pad = pad
+		local Seat = Instance.new("Seat")
+		Seat.Name = "invischair"
+		Seat.Anchored = false
+		Seat.CanCollide = false
+		Seat.Transparency = 1
+		Seat.Size = Vector3.new(2, 0.2, 2)
+		Seat.CFrame = hrp.CFrame
+		Seat.Parent = workspace
+		LI.seat = Seat
 
-		local torso = character:FindFirstChild("UpperTorso")
-			or character:FindFirstChild("Torso")
-			or character:FindFirstChild("HumanoidRootPart")
+		local torso = character:FindFirstChild("Torso") or character:FindFirstChild("UpperTorso")
 		if not torso then
-			pad:Destroy()
-			LI.pad = nil
+			Seat:Destroy()
+			LI.seat = nil
 			ST.LocalInvisEnabled = false
 			LI.on = false
 			LI_SetTransparency(0)
@@ -7035,41 +6897,14 @@ local function SetLocalInvis(on)
 			return
 		end
 
-		local weld = Instance.new("Weld")
-		weld.Name = "CLL_InvisWeld"
-		weld.Part0 = pad
-		weld.Part1 = torso
-		weld.C0 = CFrame.new()
-		weld.C1 = CFrame.new()
-		weld.Parent = pad
-		LI.weld = weld
+		local Weld = Instance.new("Weld")
+		Weld.Part0 = Seat
+		Weld.Part1 = torso
+		Weld.Parent = Seat
 
 		task.wait()
-		-- client visual back to play pos (server still far → FE desync)
-		pcall(function()
-			pad.CFrame = savedpos
-			humanoid.Sit = false
-			humanoid.PlatformStand = false
-		end)
-
-		-- keep unseated + ghost while on; do NOT force CFrame every frame (that was the snap-back)
-		LI.conn = RunService.Heartbeat:Connect(function()
-			if not ST.LocalInvisEnabled or ST.isUnloaded then return end
-			local ch = LocalPlayer.Character
-			local h = ch and ch:FindFirstChildOfClass("Humanoid")
-			if h then
-				if h.Sit then h.Sit = false end
-				if h.PlatformStand then h.PlatformStand = false end
-			end
-			if LI.pad and not LI.pad.Parent then
-				-- pad destroyed externally → drop state
-				ST.LocalInvisEnabled = false
-				LI.on = false
-				LI_SetTransparency(0)
-				LocalInvisCleanup()
-			end
-		end)
-		pcall(function() table.insert(Connections, LI.conn) end)
+		-- client returns to ground (FE desync for others)
+		pcall(function() Seat.CFrame = savedpos end)
 
 		if CLL_Notify then CLL_Notify("Local Invis", "ON") end
 	end)
@@ -7634,7 +7469,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v12.89-ff"
+	vBuild.Text = "v12.91-fh"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
@@ -8656,7 +8491,6 @@ function applyConfig(data)
 					if id then Whitelist[id] = name or true end
 				end
 			end
-			pcall(CLL_MergeHardWhitelist)
 			if RefreshFriendsUI then pcall(RefreshFriendsUI) end
 		end
 		-- never auto-start freezers (user toggles after load)
@@ -9188,15 +9022,18 @@ buildFeaturePage(pages.Effects, "EFFECTS", {
 	end },
 	{ name = "Aim Visualizer", nameKey = "t_aimvis", descKey = "d_aimvis", initial = true, getState = function() return ST.TrueCrosshairEnabled end, onToggle = function(v) ST.TrueCrosshairEnabled = v; if aimDot then aimDot.Visible = v end; if aimRing then aimRing.Visible = v end end, buildDetail = nil },
 	{ name = "Kill Highlight", nameKey = "t_killhl", descKey = "d_killhl", initial = true, getState = function() return ST.KillHighlightEnabled end, onToggle = function(v) ST.KillHighlightEnabled = v end, buildDetail = function(d)
-		detailDropdown(d, 1, "Effect style", { "Highlight", "SkyPillar", "Burst", "Shockwave", "All" },
-			function() return ST.KillEffectStyle or "All" end,
-			function(v)
-				ST.KillEffectStyle = tostring(v or "All")
-				ST.KillBeamEnabled = (ST.KillEffectStyle == "SkyPillar" or ST.KillEffectStyle == "All")
-			end)
-		detailSlider(d, 2, "Hold (sec)", 0.1, 2, ST.KillHighlightDuration or 0.5, 0.05, function(v) ST.KillHighlightDuration = v end)
-		detailSlider(d, 3, "Fade out (sec)", 0.05, 2, ST.KillHighlightFade or 0.4, 0.05, function(v) ST.KillHighlightFade = v end)
-		detailColor(d, 4, "Color", function() return ST.KillHighlightColor end, function(c) ST.KillHighlightColor = c end)
+		detailToggle(d, 1, "Highlight", ST.KillFxHighlight ~= false, function(v) ST.KillFxHighlight = v end)
+		detailToggle(d, 2, "Sky pillar", ST.KillFxPillar ~= false, function(v) ST.KillFxPillar = v; ST.KillBeamEnabled = v end)
+		detailToggle(d, 3, "Sparks / burst", ST.KillFxBurst ~= false, function(v) ST.KillFxBurst = v end)
+		detailToggle(d, 4, "Shockwave", ST.KillFxShock ~= false, function(v) ST.KillFxShock = v end)
+		detailToggle(d, 5, "Neon shards", ST.KillFxShards == true, function(v) ST.KillFxShards = v end)
+		detailToggle(d, 6, "Halo ring", ST.KillFxHalo == true, function(v) ST.KillFxHalo = v end)
+		detailToggle(d, 7, "Screen flash (local)", ST.KillFxFlash == true, function(v) ST.KillFxFlash = v end)
+		detailSlider(d, 8, "Hold (sec)", 0.1, 2, ST.KillHighlightDuration or 0.5, 0.05, function(v) ST.KillHighlightDuration = v end)
+		detailSlider(d, 9, "Fade out (sec)", 0.05, 2, ST.KillHighlightFade or 0.4, 0.05, function(v) ST.KillHighlightFade = v end)
+		detailSlider(d, 10, "Glow", 0, 10, ST.KillFxGlow or 4, 0.5, function(v) ST.KillFxGlow = v end)
+		detailSlider(d, 11, "Scale", 0.5, 2, ST.KillFxScale or 1, 0.05, function(v) ST.KillFxScale = v end)
+		detailColor(d, 12, "Color", function() return ST.KillHighlightColor end, function(c) ST.KillHighlightColor = c end)
 	end },
 	{ name = "Custom Gun Sounds", initial = false, getState = function() return ST.CustomGunSoundsEnabled end, onToggle = function(v)
 		ST.CustomGunSoundsEnabled = v
