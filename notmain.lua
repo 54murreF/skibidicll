@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v12.82-ey (no mouse-hook reentry, lighter ESP/crosshair)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v12.88-fe (namecall depth + gun cache; equip no overflow)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -3271,13 +3271,8 @@ function createESP(player)
 	return data
 end
 
-local _espAcc = 0
-RunService.RenderStepped:Connect(function(dt)
+RunService.RenderStepped:Connect(function()
 	if ST.isUnloaded or (not ESP_Config.Enabled and not ST.HighlightChamsEnabled) then return end
-	-- ~30 Hz update: same ESP, half the UI work (menu hitch fix)
-	_espAcc = _espAcc + (dt or 0.016)
-	if _espAcc < 0.033 then return end
-	_espAcc = 0
 	if not ESPGui then ESPGui = Instance.new("ScreenGui", LocalPlayer:WaitForChild("PlayerGui")); ESPGui.Name = "CLL_ESP"; ESPGui.ResetOnSpawn = false; ESPGui.IgnoreGuiInset = true end
 	local cam = workspace.CurrentCamera
 	if not cam then return end
@@ -4012,52 +4007,52 @@ do
 			end)
 		end)
 		local oldIdx
-		local _idxGuard = false
-		-- gun cache: silentAimLocalGun() is NOT called inside __index (reentry risk)
-		local _gunOk, _gunAt = false, 0
+		local _idxDepth = 0
+		-- gun cache OUTSIDE hooks — equip spam of FindFirstChild inside __namecall was C stack overflow
+		_G.CLL_GunOkCache = false
 		task.spawn(function()
 			while not ST.isUnloaded do
 				if ST.SilentAimEnabled then
-					local ok, r = pcall(silentAimLocalGun)
-					_gunOk = ok and r and true or false
+					local ok, r = pcall(function()
+						if type(silentAimLocalGun) == "function" then return silentAimLocalGun() end
+						return false
+					end)
+					_G.CLL_GunOkCache = ok and r and true or false
 					task.wait(0.05)
 				else
-					_gunOk = false
-					task.wait(0.15)
+					_G.CLL_GunOkCache = false
+					task.wait(0.12)
 				end
 			end
 		end)
 		oldIdx = hookmetamethod(game, "__index", function(self, key)
-			if _idxGuard then
+			if _idxDepth > 0 then
 				return oldIdx(self, key)
 			end
-			-- dump: game.VRService.VREnabled gates Q→RIGHT_ARM and G→LEFT_ARM Grabmove
+			_idxDepth = 1
+			local handled, value = false, nil
 			if key == "VREnabled" and ST.VREnabled and self == VRS then
-				return true
-			end
-			-- only touch Mouse when we already have a cached ref (no GetMouse here)
-			if ST.SilentAimEnabled and _gunOk and cachedMouse and self == cachedMouse and typeof(_G.CLL_AimPos) == "Vector3" then
-				if key == "Hit" or key == "UnitRay" or key == "Target" then
-					_idxGuard = true
-					local ok, ret = pcall(function()
-						if key == "Hit" then
-							return CFrame.new(_G.CLL_AimPos)
-						elseif key == "UnitRay" then
-							local origin = workspace.CurrentCamera and workspace.CurrentCamera.CFrame.Position or _G.CLL_AimPos
-							local dir = _G.CLL_AimPos - origin
-							if dir.Magnitude < 0.05 then dir = Vector3.new(0, 0, -1) else dir = dir.Unit end
-							return Ray.new(origin, dir * 5000)
-						elseif key == "Target" and typeof(_G.CLL_AimPart) == "Instance" and _G.CLL_AimPart.Parent then
-							return _G.CLL_AimPart
-						end
-						return nil
-					end)
-					_idxGuard = false
-					if ok and ret ~= nil then return ret end
-					return oldIdx(self, key)
+				handled, value = true, true
+			elseif ST.SilentAimEnabled and _G.CLL_GunOkCache and cachedMouse and self == cachedMouse and typeof(_G.CLL_AimPos) == "Vector3" then
+				if key == "Hit" then
+					handled, value = true, CFrame.new(_G.CLL_AimPos)
+				elseif key == "UnitRay" then
+					local origin = workspace.CurrentCamera and workspace.CurrentCamera.CFrame.Position or _G.CLL_AimPos
+					local dir = _G.CLL_AimPos - origin
+					if dir.Magnitude < 0.05 then dir = Vector3.new(0, 0, -1) else dir = dir.Unit end
+					handled, value = true, Ray.new(origin, dir * 5000)
+				elseif key == "Target" and typeof(_G.CLL_AimPart) == "Instance" and _G.CLL_AimPart.Parent then
+					handled, value = true, _G.CLL_AimPart
 				end
 			end
-			return oldIdx(self, key)
+			if handled then
+				_idxDepth = 0
+				return value
+			end
+			local ok2, a, b, c = pcall(oldIdx, self, key)
+			_idxDepth = 0
+			if not ok2 then error(a) end
+			return a, b, c
 		end)
 	end)
 	task.spawn(function()
@@ -5202,15 +5197,49 @@ end
 
 
 local oldNamecall
+local _ncDepth = 0
+local _rawNamecall = nil
+pcall(function()
+	if type(getrawmetatable) == "function" then
+		local mt = getrawmetatable(game)
+		if type(mt) == "table" then _rawNamecall = mt.__namecall end
+	end
+end)
 oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
+	-- Equip / Fire / tool scripts spam namecalls. Nested FindFirstChild/IsA inside
+	-- this hook re-entered the same hook → C stack overflow on pull-out.
+	local method = getnamecallmethod()
+	if _ncDepth > 0 then
+		if _ncDepth > 6 then return end
+		local fn = _rawNamecall or oldNamecall
+		if not fn then return end
+		return fn(self, ...)
+	end
+	-- Fast path: everything except combat remotes / aim rays
+	if method ~= "FireServer" and method ~= "Fire" and method ~= "InvokeServer"
+		and method ~= "ScreenPointToRay" and method ~= "ViewportPointToRay" then
+		local fn = _rawNamecall or oldNamecall
+		if not fn then return end
+		return fn(self, ...)
+	end
+	_ncDepth = 1
+	local function finish(...)
+		_ncDepth = 0
+		return ...
+	end
 	-- capture method BEFORE any other call. Raycast/Instance inside this hook
 	-- replaces the namecall method, so FireServer never reaches the server.
-	local method = getnamecallmethod()
 	-- capture varargs ONCE — never use ... inside nested non-vararg functions
 	local args = { ... }
 	local function pass()
 		if setnamecallmethod then pcall(setnamecallmethod, method) end
-		return oldNamecall(self, table.unpack(args))
+		local fn = _rawNamecall or oldNamecall
+		local ok, a, b, c, d, e, f = pcall(fn, self, table.unpack(args))
+		if not ok then
+			_ncDepth = 0
+			error(a)
+		end
+		return a, b, c, d, e, f
 	end
 	if type(checkcaller) == "function" then
 		local okc, mine = pcall(checkcaller)
@@ -5223,19 +5252,19 @@ oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
 					pcall(playCustomHitSound)
 				end
 			end
-			return pass()
+			return finish(pass())
 		end
 	end
 
 	-- Real tracers: some guns ray from camera ScreenPointToRay instead of Mouse.Hit
-	if ST.SilentAimEnabled and typeof(_G.CLL_AimPos) == "Vector3" then
+	if ST.SilentAimEnabled and _G.CLL_GunOkCache and typeof(_G.CLL_AimPos) == "Vector3" then
 		if method == "ScreenPointToRay" or method == "ViewportPointToRay" then
 			local cam = workspace.CurrentCamera
 			if self == cam then
 				local origin = cam.CFrame.Position
 				local dir = _G.CLL_AimPos - origin
 				if dir.Magnitude < 0.05 then dir = cam.CFrame.LookVector else dir = dir.Unit end
-				return Ray.new(origin, dir * 10000)
+				return finish(Ray.new(origin, dir * 10000))
 			end
 		end
 	end
@@ -5243,7 +5272,7 @@ oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
 	-- Helper BindableEvent:Fire("Fx", ...)
 	if method == "Fire" then
 		if args[1] == "Fx" and shouldBlockFx(args[2]) then
-			return
+			return finish()
 		end
 		-- kill / death sound swap via Helper if game routes there
 		if args[1] == "Fx" then
@@ -5269,10 +5298,10 @@ oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
 		-- block shake/flash on remotes
 		-- only block Fx remote payloads, NEVER tool Fire/Hit/Reload strings
 		if (self == FxRemote or tostring(self and self.Name) == "Fx") and typeof(args[1]) == "string" and shouldBlockFx(args[1]) then
-			return
+			return finish()
 		end
 		if args[1] == "Fx" and shouldBlockFx(args[2]) then
-			return
+			return finish()
 		end
 		-- do NOT shouldBlockFx(args[2]) on gun remotes — broke damage when args[2]=="Hit"/"Fire" matched loosely
 
@@ -5305,10 +5334,10 @@ oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
 			task.defer(function()
 				if typeof(origin) == "Vector3" then pcall(markLocalShot, origin) end
 			end)
-			return pass()
+			return finish(pass())
 		end
 		-- Silent / wallbang: rewrite Hit onto aimed part (otherwise ray hits the wall)
-		if args[2] == "Hit" and ST.SilentAimEnabled and silentAimLocalGun() then
+		if args[2] == "Hit" and ST.SilentAimEnabled and _G.CLL_GunOkCache then
 			local part = _G.CLL_AimPart
 			if typeof(part) == "Instance" and part.Parent then
 				local hitArg = args[3]
@@ -5408,7 +5437,7 @@ oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
 			end
 		end)
 	end
-	return pass()
+	return finish(pass())
 end)
 
 
@@ -5913,7 +5942,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v12.82-ey", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v12.88-fe", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(150, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -7523,7 +7552,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v12.82-ey"
+	vBuild.Text = "v12.88-fe"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
