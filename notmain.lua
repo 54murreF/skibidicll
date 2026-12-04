@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v12.96-fm (ammo read + kill poller no reentry)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v12.99-fp (ammo read + kill poller no reentry)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -4919,33 +4919,59 @@ end
 -- ==================== KILL HIGHLIGHT ====================
 local KillHL_Tracked = {} -- [Model] = { t = clock, pos = Vector3 }
 local KillHL_LastPos = {} -- [Model] = Vector3
+-- Only living (Humanoid + body) — never props / walls / map models
+local function resolveLivingModel(inst)
+	if not inst or typeof(inst) ~= "Instance" then return nil end
+	-- Player character via API first
+	if inst:IsA("Model") then
+		local plr = Players:GetPlayerFromCharacter(inst)
+		if plr and plr ~= LocalPlayer then
+			local hum = inst:FindFirstChildOfClass("Humanoid")
+			if hum then return inst, hum end
+		end
+		if plr == LocalPlayer then return nil end
+	end
+	local model = inst:IsA("Model") and inst or inst:FindFirstAncestorOfClass("Model")
+	while model do
+		if model == LocalPlayer.Character then return nil end
+		local plr = Players:GetPlayerFromCharacter(model)
+		if plr == LocalPlayer then return nil end
+		local hum = model:FindFirstChildOfClass("Humanoid")
+		if hum then
+			-- Humanoid is enough (ragdoll / custom rigs may lack Head name)
+			return model, hum
+		end
+		if plr and plr ~= LocalPlayer then
+			-- character without humanoid yet — still treat as living target shell
+			return model, nil
+		end
+		local parent = model.Parent
+		if not parent then break end
+		model = parent:FindFirstAncestorOfClass("Model")
+	end
+	return nil
+end
+
 markKillCandidate = function(char)
-	if not char or not char:IsA("Model") then return end
-	local hum = char:FindFirstChildOfClass("Humanoid")
-	-- still record pos even if already dead (late Hit packet)
+	local model, hum = resolveLivingModel(char)
+	if not model then return end
+	if not hum then hum = model:FindFirstChildOfClass("Humanoid") end
 	local pos = nil
 	pcall(function()
-		local h = char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart")
-		pos = (h and h.Position) or char:GetPivot().Position
+		local h = model:FindFirstChild("Head") or model:FindFirstChild("HumanoidRootPart")
+			or model:FindFirstChild("Torso") or model:FindFirstChild("UpperTorso")
+		pos = (h and h.Position) or model:GetPivot().Position
 	end)
-	if pos then KillHL_LastPos[char] = pos end
+	if pos then KillHL_LastPos[model] = pos end
 	if hum and hum.Health <= 0 then
-		-- already dead after our hit → force FX
-		if not char:GetAttribute("CLL_HL_Done") then
+		if not model:GetAttribute("CLL_HL_Done") then
 			task.defer(function()
-				if playKillHighlight then playKillHighlight(char, pos) end
+				if playKillHighlight then playKillHighlight(model, pos) end
 			end)
 		end
 		return
 	end
-	KillHL_Tracked[char] = { t = os.clock(), pos = pos }
-	if ST.HitSoundEnabled then
-		local now = os.clock()
-		if not ST._lastHitSnd or (now - ST._lastHitSnd) > 0.05 then
-			ST._lastHitSnd = now
-			pcall(playCustomHitSound)
-		end
-	end
+	KillHL_Tracked[model] = { t = os.clock(), pos = pos }
 end
 
 -- Fallback: if game Hit payload is weird, still SFX when HP drops shortly after our shot
@@ -5003,6 +5029,23 @@ end
 
 playKillHighlight = function(char, forcedPos)
 	if not ST.KillHighlightEnabled or not char then return end
+	if not char:IsA("Model") then
+		local m = resolveLivingModel(char)
+		if not m then return end
+		char = m
+	else
+		local living = resolveLivingModel(char)
+		if living then
+			char = living
+		elseif char == LocalPlayer.Character then
+			return
+		elseif not KillHL_LastPos[char] and not KillHL_Tracked[char]
+			and not char:FindFirstChildOfClass("Humanoid")
+			and not Players:GetPlayerFromCharacter(char) then
+			-- pure prop model — skip
+			return
+		end
+	end
 	pcall(function()
 		char:SetAttribute("CLL_HL_Done", true)
 		local style = tostring(ST.KillEffectStyle or "All")
@@ -5641,12 +5684,34 @@ oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
 		local okc, mine = pcall(checkcaller)
 		if okc and mine then
 			local a2 = args[2]
-			if method == "FireServer" and ST.HitSoundEnabled and (a2 == "Hit" or (type(a2) == "string" and string.lower(a2) == "hit")) then
-				local now = os.clock()
-				if not ST._lastHitSnd or (now - ST._lastHitSnd) > 0.04 then
-					ST._lastHitSnd = now
-					pcall(playCustomHitSound)
-				end
+			if method == "FireServer" and (a2 == "Hit" or (type(a2) == "string" and string.lower(tostring(a2)) == "hit")) then
+				-- local shots never reach the non-checkcaller path — mark living target here
+				pcall(function()
+					local model = nil
+					if typeof(_G.CLL_AimChar) == "Instance" then
+						model = resolveLivingModel(_G.CLL_AimChar)
+					end
+					if not model then
+						local hitArg = args[3]
+						local inst = nil
+						if typeof(hitArg) == "table" and typeof(hitArg.hit) == "Instance" then
+							inst = hitArg.hit
+						elseif typeof(hitArg) == "Instance" then
+							inst = hitArg
+						end
+						model = resolveLivingModel(inst)
+					end
+					if model and markKillCandidate then
+						markKillCandidate(model)
+					end
+					if model and ST.HitSoundEnabled then
+						local now = os.clock()
+						if not ST._lastHitSnd or (now - ST._lastHitSnd) > 0.04 then
+							ST._lastHitSnd = now
+							pcall(playCustomHitSound)
+						end
+					end
+				end)
 			end
 			return pass()
 		end
@@ -5681,7 +5746,7 @@ oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
 					for i = 3, math.min(#args, 6) do
 						local a = args[i]
 						if typeof(a) == "Instance" then
-							local model = a:IsA("Model") and a or a:FindFirstAncestorOfClass("Model")
+							local model = resolveLivingModel(a)
 							if model then CLL_PendingKillChar = model end
 						end
 					end
@@ -5769,21 +5834,21 @@ oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
 		if args[2] == "Hit" then
 			pcall(function()
 				local hitArg = args[3]
-				local model = nil
+				local inst = nil
 				if typeof(hitArg) == "table" and typeof(hitArg.hit) == "Instance" then
-					model = hitArg.hit:FindFirstAncestorOfClass("Model") or hitArg.hit.Parent
+					inst = hitArg.hit
 				elseif typeof(hitArg) == "Instance" then
-					model = hitArg:IsA("Model") and hitArg or hitArg:FindFirstAncestorOfClass("Model")
+					inst = hitArg
 				end
+				local model = resolveLivingModel(inst)
 				if model then
 					markKillCandidate(model)
-				end
-				-- hit sound even if model parse fails / our own checkcaller fire
-				if ST.HitSoundEnabled then
-					local now = os.clock()
-					if not ST._lastHitSnd or (now - ST._lastHitSnd) > 0.04 then
-						ST._lastHitSnd = now
-						playCustomHitSound()
+					if ST.HitSoundEnabled then
+						local now = os.clock()
+						if not ST._lastHitSnd or (now - ST._lastHitSnd) > 0.04 then
+							ST._lastHitSnd = now
+							playCustomHitSound()
+						end
 					end
 				end
 			end)
@@ -6341,7 +6406,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v12.96-fm", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v12.99-fp", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(150, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -7879,7 +7944,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v12.96-fm"
+	vBuild.Text = "v12.99-fp"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
@@ -10064,42 +10129,47 @@ function refreshAmmoLabel()
 	end
 end
 
+local _ammoHooked = setmetatable({}, { __mode = "k" })
 function trackToolAmmo(tool)
 	if not tool or not tool:IsA("Tool") then return end
-	if tool:GetAttribute("CLL_AmmoHooked") then
-		lastHeldTool = tool
+	lastHeldTool = tool
+	if _ammoHooked[tool] then
+		-- already hooked — just refresh numbers
+		pcall(function()
+			local cur = tool:GetAttribute("ClientAmmo")
+			if cur == nil then cur = tool:GetAttribute("CurrentAmmo") end
+			if cur == nil then
+				local v = tool:FindFirstChild("CurrentAmmo")
+				if v and (v:IsA("IntValue") or v:IsA("NumberValue")) then cur = v.Value end
+			end
+			local maxA = tool:GetAttribute("MaxAmmo")
+			if maxA == nil then
+				local v = tool:FindFirstChild("MaxAmmo")
+				if v and (v:IsA("IntValue") or v:IsA("NumberValue")) then maxA = v.Value end
+			end
+			lastClientAmmo = tonumber(cur)
+			lastMaxAmmo = tonumber(maxA) or lastMaxAmmo
+			refreshAmmoLabel()
+		end)
 		return
 	end
-	tool:SetAttribute("CLL_AmmoHooked", true)
-	lastHeldTool = tool
+	_ammoHooked[tool] = true
 	local reading = false
-	local lastAt = 0
 	local function read()
-		-- reentry + rate limit (AttributeChanged can storm on equip)
 		if reading then return end
-		local now = os.clock()
-		if (now - lastAt) < 0.03 then return end
-		lastAt = now
 		reading = true
 		pcall(function()
 			if not tool or not tool.Parent then return end
 			local cur = tool:GetAttribute("ClientAmmo")
 			if cur == nil then cur = tool:GetAttribute("CurrentAmmo") end
+			if cur == nil then
+				local v = tool:FindFirstChild("CurrentAmmo")
+				if v and (v:IsA("IntValue") or v:IsA("NumberValue")) then cur = v.Value end
+			end
 			local maxA = tool:GetAttribute("MaxAmmo")
-			-- FindFirstChild only as last resort (namecall-heavy)
-			if cur == nil or maxA == nil then
-				local ok, kids = pcall(function() return tool:GetChildren() end)
-				if ok and kids then
-					for _, v in ipairs(kids) do
-						local n = v.Name
-						if cur == nil and n == "CurrentAmmo" and (v:IsA("IntValue") or v:IsA("NumberValue")) then
-							cur = v.Value
-						end
-						if maxA == nil and n == "MaxAmmo" and (v:IsA("IntValue") or v:IsA("NumberValue")) then
-							maxA = v.Value
-						end
-					end
-				end
+			if maxA == nil then
+				local v = tool:FindFirstChild("MaxAmmo")
+				if v and (v:IsA("IntValue") or v:IsA("NumberValue")) then maxA = v.Value end
 			end
 			lastClientAmmo = tonumber(cur)
 			lastMaxAmmo = tonumber(maxA) or lastMaxAmmo
@@ -10107,7 +10177,7 @@ function trackToolAmmo(tool)
 		end)
 		reading = false
 	end
-	task.defer(read)
+	read()
 	pcall(function()
 		tool:GetAttributeChangedSignal("ClientAmmo"):Connect(read)
 		tool:GetAttributeChangedSignal("CurrentAmmo"):Connect(read)
@@ -10117,6 +10187,10 @@ function trackToolAmmo(tool)
 		local v = tool:FindFirstChild("CurrentAmmo")
 		if v and (v:IsA("IntValue") or v:IsA("NumberValue")) then
 			v.Changed:Connect(read)
+		end
+		local v2 = tool:FindFirstChild("MaxAmmo")
+		if v2 and (v2:IsA("IntValue") or v2:IsA("NumberValue")) then
+			v2.Changed:Connect(read)
 		end
 	end)
 end
@@ -10138,22 +10212,13 @@ end
 if LocalPlayer.Character then hookCharTools(LocalPlayer.Character) end
 LocalPlayer.CharacterAdded:Connect(hookCharTools)
 
-do
-	local _ammoAcc = 0
-	RunService.RenderStepped:Connect(function(dt)
-		if ST.isUnloaded then return end
-		if not ammoLbl then return end
-		-- follow mouse every frame (cheap), refresh text ~15 Hz
-		if ammoLbl.Visible then
-			local m = UIS:GetMouseLocation()
-			ammoLbl.Position = UDim2.fromOffset(m.X, m.Y + 26)
-		end
-		_ammoAcc += (dt or 0.016)
-		if _ammoAcc < 0.066 then return end
-		_ammoAcc = 0
-		refreshAmmoLabel()
-	end)
-end
+RunService.RenderStepped:Connect(function()
+	if ST.isUnloaded then return end
+	refreshAmmoLabel()
+	if not ammoLbl or not ammoLbl.Visible then return end
+	local m = UIS:GetMouseLocation()
+	ammoLbl.Position = UDim2.fromOffset(m.X, m.Y + 26)
+end)
 
 task.spawn(function()
 	local frames, acc = 0, 0
