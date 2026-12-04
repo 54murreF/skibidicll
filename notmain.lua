@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v12.99-fp (ammo read + kill poller no reentry)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v12.99g-fv (ammo read + kill poller no reentry)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -626,6 +626,42 @@ function markLocalShot(origin)
 		pcall(playCustomGunSound, tn)
 	end
 end
+
+-- Self silent tracer (OUTSIDE namecall): muzzle → aim cache
+local _lastSilentTraceAt = 0
+function drawSilentSelfTracer()
+	if not ST.TracersEnabled or not ST.TracerSelfEnabled then return end
+	if not ST.SilentAimEnabled then return end
+	local aimPos = _G.CLL_AimPos
+	if typeof(aimPos) ~= "Vector3" then return end
+	local now = os.clock()
+	if (now - _lastSilentTraceAt) < 0.045 then return end
+	_lastSilentTraceAt = now
+	local origin = nil
+	pcall(function()
+		local char = LocalPlayer.Character
+		local tool = char and char:FindFirstChildOfClass("Tool")
+		if tool then
+			local fp = tool:FindFirstChild("Firepoint", true)
+			if fp then origin = fp.WorldPosition end
+		end
+		if not origin and char then
+			local hrp = char:FindFirstChild("HumanoidRootPart")
+			if hrp then origin = hrp.Position + Vector3.new(0, 1.2, 0) end
+		end
+		if not origin then
+			local cam = workspace.CurrentCamera
+			if cam then origin = cam.CFrame.Position end
+		end
+	end)
+	if typeof(origin) ~= "Vector3" then return end
+	pcall(function()
+		lastLocalShotAt = os.clock()
+		lastLocalShotOrigin = origin
+	end)
+	pcall(CreateTracer, origin, aimPos, ST.ColorSelf or Color3.fromRGB(255, 50, 50))
+end
+
 
 
 -- VR State
@@ -1489,19 +1525,26 @@ function traceFromBulletPart(part)
 	task.delay(0.03, function()
 		local col, on = classifyColor()
 		if not on then return end
-		if not part.Parent then
-			CreateTracer(origin, origin + Vector3.new(0, 0, -50), col)
-			return
+		local dest
+		if col == ST.ColorSelf and ST.SilentAimEnabled and typeof(_G.CLL_AimPos) == "Vector3" then
+			dest = _G.CLL_AimPos
+		elseif part.Parent and part:IsA("BasePart") then
+			dest = part.Position
+		else
+			dest = origin + Vector3.new(0, 0, -50)
 		end
-		local pos = part:IsA("BasePart") and part.Position or origin
-		CreateTracer(origin, pos, col)
+		CreateTracer(origin, dest, col)
 	end)
 	task.delay(0.12, function()
 		local col, on = classifyColor()
 		if not on then return end
-		if part and part.Parent and part:IsA("BasePart") then
-			CreateTracer(origin, part.Position, col)
+		local dest
+		if col == ST.ColorSelf and ST.SilentAimEnabled and typeof(_G.CLL_AimPos) == "Vector3" then
+			dest = _G.CLL_AimPos
+		elseif part and part.Parent and part:IsA("BasePart") then
+			dest = part.Position
 		end
+		if dest then CreateTracer(origin, dest, col) end
 	end)
 end
 
@@ -1544,7 +1587,11 @@ task.spawn(function()
 					col, on = tracerColorFromOrigin(origin)
 				end
 				if on then
-					CreateTracer(origin, ray and ray.Position or (origin + dir * 350), col)
+					local dest = ray and ray.Position or (origin + dir * 350)
+					if col == ST.ColorSelf and ST.SilentAimEnabled and typeof(_G.CLL_AimPos) == "Vector3" then
+						dest = _G.CLL_AimPos
+					end
+					CreateTracer(origin, dest, col)
 				end
 			end)
 		end)
@@ -5684,34 +5731,12 @@ oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
 		local okc, mine = pcall(checkcaller)
 		if okc and mine then
 			local a2 = args[2]
-			if method == "FireServer" and (a2 == "Hit" or (type(a2) == "string" and string.lower(tostring(a2)) == "hit")) then
-				-- local shots never reach the non-checkcaller path — mark living target here
-				pcall(function()
-					local model = nil
-					if typeof(_G.CLL_AimChar) == "Instance" then
-						model = resolveLivingModel(_G.CLL_AimChar)
-					end
-					if not model then
-						local hitArg = args[3]
-						local inst = nil
-						if typeof(hitArg) == "table" and typeof(hitArg.hit) == "Instance" then
-							inst = hitArg.hit
-						elseif typeof(hitArg) == "Instance" then
-							inst = hitArg
-						end
-						model = resolveLivingModel(inst)
-					end
-					if model and markKillCandidate then
-						markKillCandidate(model)
-					end
-					if model and ST.HitSoundEnabled then
-						local now = os.clock()
-						if not ST._lastHitSnd or (now - ST._lastHitSnd) > 0.04 then
-							ST._lastHitSnd = now
-							pcall(playCustomHitSound)
-						end
-					end
-				end)
+			if method == "FireServer" and ST.HitSoundEnabled and (a2 == "Hit" or (type(a2) == "string" and string.lower(a2) == "hit")) then
+				local now = os.clock()
+				if not ST._lastHitSnd or (now - ST._lastHitSnd) > 0.04 then
+					ST._lastHitSnd = now
+					pcall(playCustomHitSound)
+				end
 			end
 			return pass()
 		end
@@ -5746,7 +5771,7 @@ oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
 					for i = 3, math.min(#args, 6) do
 						local a = args[i]
 						if typeof(a) == "Instance" then
-							local model = resolveLivingModel(a)
+							local model = a:IsA("Model") and a or a:FindFirstAncestorOfClass("Model")
 							if model then CLL_PendingKillChar = model end
 						end
 					end
@@ -5834,21 +5859,21 @@ oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
 		if args[2] == "Hit" then
 			pcall(function()
 				local hitArg = args[3]
-				local inst = nil
+				local model = nil
 				if typeof(hitArg) == "table" and typeof(hitArg.hit) == "Instance" then
-					inst = hitArg.hit
+					model = hitArg.hit:FindFirstAncestorOfClass("Model") or hitArg.hit.Parent
 				elseif typeof(hitArg) == "Instance" then
-					inst = hitArg
+					model = hitArg:IsA("Model") and hitArg or hitArg:FindFirstAncestorOfClass("Model")
 				end
-				local model = resolveLivingModel(inst)
 				if model then
 					markKillCandidate(model)
-					if ST.HitSoundEnabled then
-						local now = os.clock()
-						if not ST._lastHitSnd or (now - ST._lastHitSnd) > 0.04 then
-							ST._lastHitSnd = now
-							playCustomHitSound()
-						end
+				end
+				-- hit sound even if model parse fails / our own checkcaller fire
+				if ST.HitSoundEnabled then
+					local now = os.clock()
+					if not ST._lastHitSnd or (now - ST._lastHitSnd) > 0.04 then
+						ST._lastHitSnd = now
+						playCustomHitSound()
 					end
 				end
 			end)
@@ -5900,7 +5925,6 @@ oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
 	end
 	return pass()
 end)
-
 
 -- silent aim position outside __namecall
 -- NO scan when empty hands / Combat / Uber Combat (that was the freeze)
@@ -6406,7 +6430,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v12.99-fp", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v12.99g-fv", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(150, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -7944,7 +7968,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v12.99-fp"
+	vBuild.Text = "v12.99g-fv"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
@@ -10177,7 +10201,7 @@ function trackToolAmmo(tool)
 		end)
 		reading = false
 	end
-	read()
+	task.defer(read)
 	pcall(function()
 		tool:GetAttributeChangedSignal("ClientAmmo"):Connect(read)
 		tool:GetAttributeChangedSignal("CurrentAmmo"):Connect(read)
