@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v12.99g-fv (ammo read + kill poller no reentry)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v12.99ae-gs (v29 anti-shake, no stripShakers)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -223,7 +223,6 @@ local ST = {
 	WatermarkMainVisible = true,
 	WatermarkBindsVisible = true,
 	WatermarkWorldVisible = true,
-	WatermarkAmmoVisible = true,
 	isUnloaded = false,
 	SilentAimEnabled = false,
 	MenuMusicEnabled = false,
@@ -243,6 +242,14 @@ local ST = {
 	SkyAutoSuk = false, -- SKY is PTP, not SUK
 	SkyFireDelay = 0.08,
 	LocalInvisEnabled = false,
+	LocalInvisOrbitRadius = 95,
+	LocalInvisOrbitSpeed = 1.6,
+	LocalInvisVoidDist = 2800,
+	LocalInvisWalkSpeed = 16,
+	LocalInvisSprintSpeed = 25,
+	DropkickBoostEnabled = false,
+	DropkickBoostForce = 42,
+	DropkickBoostDuration = 0.22,
 
 	NoSpreadEnabled = false,
 	HitSoundEnabled = false,
@@ -619,8 +626,10 @@ local lastLocalShotAt = 0
 local lastMeleeAt = 0
 local lastLocalShotOrigin = nil
 function markLocalShot(origin)
-	lastLocalShotAt = os.clock()
-	if typeof(origin) == "Vector3" then lastLocalShotOrigin = origin end
+	-- no timers/windows — only remember last origin for optional distance checks
+	if typeof(origin) == "Vector3" then
+		lastLocalShotOrigin = origin
+	end
 	local tn = getEquippedToolName()
 	if tn and resolveGunSoundKey(tn) then
 		pcall(playCustomGunSound, tn)
@@ -729,7 +738,7 @@ local SessionStartTime = os.clock()
 ST.Language = ST.Language or "en"
 local LANG = {
 	ru = {
-		suk_warn = "⚡ Быстро: RPS 14–30 (почти мгновенно). Макс 60.\nОптимум урона: RPS 14–30 · Targets/tick 1 · Delay почти не влияет.\nВыше 40 — риск фантомов при пинге.",
+		suk_warn = "⚡ Держи RPS 14–22.\nДолгий зажим на высоком RPS (30+) забивает FireServer и ломает стрельбу/скрипт.\nTargets/tick = 1.",
 		lang = "Язык UI",
 		lang_val = "Русский",
 		profile_title = "П Р О Ф И Л Ь",
@@ -767,7 +776,7 @@ local LANG = {
 		t_wm = "Watermark",
 		-- descriptions: what it is + what it does
 		d_suk = "Автострельба по выбранным целям в голову.",
-		d_suk_rps = "Выстрелов в секунду. 14–30 ≈ мгновенно; можно до 60.",
+		d_suk_rps = "Рекомендуется 14–22. Выше + долгий зажим → overflow.",
 		d_suk_delay = "Пауза между выстрелами (почти не нужна при высоком RPS).",
 		d_suk_targets = "Сколько целей обрабатывать за один тик (сейчас фактически 1).",
 		t_suk_tp = "SUK TP к цели",
@@ -836,7 +845,7 @@ local LANG = {
 		hint_rmb = "ПКМ — настройки",
 	},
 	en = {
-		suk_warn = "⚡ Fast: RPS 14–30 (near instant). Max 60.\nBest damage: RPS 14–30 · Targets/tick 1 · Delay barely matters.\nAbove 40 — phantom risk on high ping.",
+		suk_warn = "⚡ Keep RPS 14–22.\nLong hold at high RPS (30+) floods FireServer and breaks shooting/script.\nTargets/tick = 1.",
 		lang = "UI Language",
 		lang_val = "English",
 		profile_title = "P R O F I L E",
@@ -874,7 +883,7 @@ local LANG = {
 		t_grid = "Menu Grid BG",
 		t_wm = "Watermark Main",
 		d_suk = "Auto-fires at selected targets' heads.",
-		d_suk_rps = "Shots per second. 14–30 ≈ near instant; up to 60.",
+		d_suk_rps = "Recommended 14–22. Higher + long hold → overflow.",
 		d_suk_delay = "Gap between shots (barely matters at high RPS).",
 		d_suk_targets = "Targets handled per tick (effectively 1 now).",
 		d_heal = "Teleports to the heal zone while enabled.",
@@ -1456,19 +1465,27 @@ local function tracerColorFromOrigin(origin)
 	if typeof(origin) ~= "Vector3" then
 		return ST.ColorOthers, ST.TracerOthersEnabled
 	end
-	-- local muzzle
-	if os.clock() - (lastLocalShotAt or 0) < 0.55 then
-		if not lastLocalShotOrigin or (origin - lastLocalShotOrigin).Magnitude < 28 then
-			return ST.ColorSelf, ST.TracerSelfEnabled
+	-- SELF = your gun / body only (no time windows)
+	local myChar = LocalPlayer.Character
+	if myChar then
+		local myTool = myChar:FindFirstChildOfClass("Tool")
+		if myTool then
+			local fp = myTool:FindFirstChild("Firepoint", true)
+			if fp then
+				local ok, wp = pcall(function() return fp.WorldPosition end)
+				if ok and typeof(wp) == "Vector3" and (origin - wp).Magnitude < 45 then
+					return ST.ColorSelf, ST.TracerSelfEnabled
+				end
+			end
+		end
+		for _, n in ipairs({"Head", "HumanoidRootPart", "Torso", "UpperTorso", "Right Arm", "RightHand", "RightLowerArm", "Left Arm", "LeftHand"}) do
+			local bp = myChar:FindFirstChild(n)
+			if bp and bp:IsA("BasePart") and (origin - bp.Position).Magnitude < 30 then
+				return ST.ColorSelf, ST.TracerSelfEnabled
+			end
 		end
 	end
-	local myChar = LocalPlayer.Character
-	local myTool = myChar and myChar:FindFirstChildOfClass("Tool")
-	local fp = myTool and myTool:FindFirstChild("Firepoint", true)
-	if fp and (origin - fp.WorldPosition).Magnitude < 14 then
-		return ST.ColorSelf, ST.TracerSelfEnabled
-	end
-	-- nearest living player to muzzle → friend green / else yellow
+-- nearest living player to muzzle → friend green / else yellow
 	local best, bestD = nil, 45
 	for _, plr in ipairs(Players:GetPlayers()) do
 		if plr ~= LocalPlayer and plr.Character then
@@ -1572,18 +1589,15 @@ task.spawn(function()
 				params.FilterDescendantsInstances = { LocalPlayer.Character, workspace:FindFirstChild("Cache") }
 				local ray = workspace:Raycast(origin, dir * 900, params)
 				local col, on = ST.ColorOthers, ST.TracerOthersEnabled
-				if os.clock() - lastLocalShotAt < 0.55 then
+				-- ownership only: your tool or origin near your muzzle/body
+				if tool and (tool.Parent == LocalPlayer.Character or tool.Parent == LocalPlayer) then
 					col, on = ST.ColorSelf, ST.TracerSelfEnabled
-				elseif tool then
-					local ch = tool.Parent
-					if ch == LocalPlayer.Character then
-						col, on = ST.ColorSelf, ST.TracerSelfEnabled
-					elseif ch and ch:IsA("Model") then
-						col, on = tracerColorForCharacter(ch)
-					end
+				elseif tool and tool.Parent and tool.Parent:IsA("Model") then
+					col, on = tracerColorForCharacter(tool.Parent)
+				else
+					col, on = tracerColorFromOrigin(origin)
 				end
 				if col == ST.ColorOthers or not col then
-					-- reclassify by muzzle origin (friends → green)
 					col, on = tracerColorFromOrigin(origin)
 				end
 				if on then
@@ -2307,14 +2321,37 @@ function MultiFireAt()
 		muzzle = (hand and hand.Position) or (hrp and (hrp.Position + hrp.CFrame.LookVector * 1.5 + Vector3.new(0, 1.2, 0)))
 	end
 	if typeof(muzzle) ~= "Vector3" then return end
+	-- invis: origin from clone on map (not void orbit body)
+	muzzle = LI_GetShotOrigin(muzzle)
 
+	-- lead prediction: velocity + short history (void-orbit targets need more lead)
 	local hitPos = head.Position
 	pcall(function()
+		ST._sukHeadHist = ST._sukHeadHist or {}
+		local uid = head:GetDebugId() and tostring(head:GetDebugId()) or tostring(head)
+		-- GetDebugId may not exist; use parent pointer
+		local key = tostring(head.Parent) .. "_head"
+		local now = os.clock()
+		local hist = ST._sukHeadHist[key]
 		local v = head.AssemblyLinearVelocity
-		if typeof(v) == "Vector3" and v.Magnitude > 0.5 then
-			local dist = (hitPos - muzzle).Magnitude
-			local tt = math.clamp(dist / 2000, 0, 0.12)
-			hitPos = hitPos + v * tt
+		if typeof(v) ~= "Vector3" then v = Vector3.zero end
+		if hist and hist.pos and (now - (hist.t or 0)) > 0.001 and (now - hist.t) < 0.35 then
+			local dt = now - hist.t
+			local derived = (head.Position - hist.pos) / math.max(dt, 0.001)
+			-- blend physics velocity with derived (orbit often under-reports AssemblyLinearVelocity)
+			if derived.Magnitude > v.Magnitude then
+				v = derived:Lerp(v, 0.25)
+			else
+				v = v:Lerp(derived, 0.35)
+			end
+		end
+		ST._sukHeadHist[key] = { pos = head.Position, t = now }
+		local dist = (head.Position - muzzle).Magnitude
+		-- stronger lead for fast movers (void circle)
+		local tt = math.clamp(dist / 2000, 0.04, 0.22)
+		if v.Magnitude > 40 then tt = math.clamp(tt * 1.35, 0.05, 0.28) end
+		if v.Magnitude > 0.35 then
+			hitPos = head.Position + v * tt
 		end
 	end)
 
@@ -2504,7 +2541,7 @@ function FireNormalGun(tool)
     local cur = select(1, ReadAmmo(tool))
     if cur <= 0 then return end
 
-    local origin = fp.WorldPosition
+    local origin = LI_GetShotOrigin(fp.WorldPosition)
     local mouse = LocalPlayer:GetMouse()
     local dir
     -- silent aim overrides mouse if on
@@ -2589,346 +2626,16 @@ function FireNormalGun(tool)
 end
 
 
---// ==================== SKY (void isolator) ====================
--- Short name: SKY
--- TP yourself to configurable height, spawn a LOCAL visual of the selected target
--- in front of you, lock first-person cam onto it, auto-SUK the REAL target
--- (hits go to their real body wherever it is — including void invis).
-local SkyClone = nil
-local SkyConn = nil
-local SkySavedCF = nil
-local SkySavedCamMode = nil
-local SkySavedCamSubject = nil
-local SkyTargetPlr = nil
-local SkyWeEnabledSuk = false
-
-local function skyDestroyClone()
-	if SkyClone then
-		pcall(function() SkyClone:Destroy() end)
-		SkyClone = nil
-	end
-end
-
-local function skyPickTarget()
-	-- ONLY from SelectedTargets, never WL
-	PurgeWhitelistedFromSelection()
-	local first = nil
-	for plr, on in pairs(SelectedTargets) do
-		if on and plr and plr.Parent and plr ~= LocalPlayer and not IsWhitelisted(plr) then
-			local ch = plr.Character
-			local hum = ch and ch:FindFirstChildOfClass("Humanoid")
-			if ch and hum and hum.Health > 0 then
-				if SkyTargetPlr and plr == SkyTargetPlr then
-					return plr
-				end
-				if not first then first = plr end
-			end
-		end
-	end
-	return first
-end
-
-function stopSky()
-	ST.SkyEnabled = false
-	if SkyConn then pcall(function() SkyConn:Disconnect() end); SkyConn = nil end
-	skyDestroyClone()
-	local char = LocalPlayer.Character
-	local root = char and char:FindFirstChild("HumanoidRootPart")
-	local saved = SkySavedCF
-	if root and saved then
-		pcall(function()
-			root.Anchored = false
-			root.CFrame = saved
-			root.AssemblyLinearVelocity = Vector3.zero
-			root.AssemblyAngularVelocity = Vector3.zero
-		end)
-		-- re-apply once more next frame (spas/void can overwrite)
-		task.defer(function()
-			local r = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-			if r and saved then
-				pcall(function()
-					r.CFrame = saved
-					r.AssemblyLinearVelocity = Vector3.zero
-				end)
-			end
-		end)
-	end
-	pcall(function()
-		if SkySavedCamMode ~= nil then
-			LocalPlayer.CameraMode = SkySavedCamMode
-		else
-			LocalPlayer.CameraMode = Enum.CameraMode.Classic
-		end
-		local cam = workspace.CurrentCamera
-		if cam and SkySavedCamSubject then
-			cam.CameraSubject = SkySavedCamSubject
-			cam.CameraType = Enum.CameraType.Custom
-		end
-	end)
-	if SkyWeEnabledSuk then
-		ST.isMultiSuk = false
-		SkyWeEnabledSuk = false
-		pcall(clearSukReloadState)
-	end
-	SkySavedCF = nil
-	SkySavedCamMode = nil
-	SkySavedCamSubject = nil
-	SkyTargetPlr = nil
-	_G.CLL_SkyActive = false
-	_G.CLL_SkyLastFire = nil
-end
-
-local function skyEnsureSpas()
-	local tool = GetSpas and GetSpas()
-	if tool and tool.Parent == LocalPlayer.Character then return tool end
-	if tool then
-		local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
-		if hum then pcall(function() hum:EquipTool(tool) end) end
-		tool = GetSpas and GetSpas()
-		if tool and tool.Parent == LocalPlayer.Character then return tool end
-	end
-	-- not owned → TP to Spas table + pick up + equip (EnsureSpasEquipped)
-	pcall(function()
-		if EnsureSpasEquipped then EnsureSpasEquipped() end
-	end)
-	tool = GetSpas and GetSpas()
-	if tool and tool.Parent ~= LocalPlayer.Character then
-		local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
-		if hum then pcall(function() hum:EquipTool(tool) end) end
-	end
-	return GetSpas and GetSpas()
-end
-
--- PTP: aim HEAD, Fire from muzzle toward head, multi-Hit on head
-local function skyFireDirect(tool, head)
-	-- Real Spas shot at REAL head world position (no local pin, no hit-spam)
-	if not tool or not head or not head.Parent then return end
-	if not FireRemote or not FireRemote.Parent then
-		pcall(function()
-			local r = ReplicatedStorage:FindFirstChild("Remotes")
-			FireRemote = r and r:FindFirstChild("Fire")
-		end)
-	end
-	if not FireRemote then return end
-
-	local realCur = select(1, ReadAmmo(tool))
-	realCur = tonumber(realCur) or 0
-	if realCur <= 0 then
-		if InstantReload then task.spawn(function() pcall(InstantReload, tool) end) end
-		return
-	end
-
-	pcall(function()
-		tool:SetAttribute("Cooldown", false)
-		tool:SetAttribute("ClientCooldownUntil", 0)
-		tool:SetAttribute("Debounce", false)
-		tool:SetAttribute("CanFire", true)
-		tool:SetAttribute("Reloading", false)
-	end)
-
-	local fp = tool:FindFirstChild("Firepoint", true)
-	if not fp then
-		local base = tool:FindFirstChild("Base")
-		fp = base and base:FindFirstChild("Firepoint")
-	end
-	local muzzle = fp and (fp.WorldPosition or fp.Position)
-	if typeof(muzzle) ~= "Vector3" then
-		local char = LocalPlayer.Character
-		local hrp = char and char:FindFirstChild("HumanoidRootPart")
-		muzzle = hrp and (hrp.Position + hrp.CFrame.LookVector * 2 + Vector3.new(0, 1.2, 0))
-	end
-	if typeof(muzzle) ~= "Vector3" then return end
-
-	local hitPos = head.Position
-	pcall(function()
-		local v = head.AssemblyLinearVelocity
-		if typeof(v) == "Vector3" and v.Magnitude > 1 then
-			hitPos = hitPos + v * 0.04
-		end
-	end)
-	local dir = hitPos - muzzle
-	if dir.Magnitude < 0.05 then return end
-	dir = dir.Unit
-
-	local bulletModel = BulletModel
-	if not bulletModel then
-		pcall(function()
-			local models = ReplicatedStorage:FindFirstChild("Models")
-			local bullets = models and models:FindFirstChild("Bullets")
-			bulletModel = bullets and bullets:FindFirstChild("Default")
-			BulletModel = bulletModel
-		end)
-	end
-	if not bulletModel then return end
-
-	-- ONE real Fire (shotgun server expands pellets)
-	pcall(FireRemote.FireServer, FireRemote, tool, "Fire", {
-		velocity = 2000,
-		bullet = bulletModel,
-		origin = muzzle,
-		direction = dir,
-	})
-
-	-- local ammo dec
-	pcall(function()
-		local cur = math.max(0, realCur - 1)
-		tool:SetAttribute("ClientAmmo", cur)
-		tool:SetAttribute("CurrentAmmo", cur)
-	end)
-end
+--// SKY fully removed in v12.99ac-gs; overflow/shake fix in v12.99ad-gs
 
 
-function startSky()
-	if SkyConn then
-		pcall(function() SkyConn:Disconnect() end)
-		SkyConn = nil
-	end
-	skyDestroyClone()
-	local okCh, char = pcall(function() return LocalPlayer.Character end)
-	if not okCh or not char then
-		ST.SkyEnabled = false
-		if CLL_Notify then CLL_Notify("SKY", "No character") end
-		return
-	end
-	local root = char:FindFirstChild("HumanoidRootPart")
-	local hum = char:FindFirstChildOfClass("Humanoid")
-	if not root or not hum or hum.Health <= 0 then
-		if CLL_Notify then CLL_Notify("SKY", "No character") end
-		ST.SkyEnabled = false
-		return
-	end
-	local target = skyPickTarget()
-	if not target or IsWhitelisted(target) then
-		if target and IsWhitelisted(target) then
-			SelectedTargets[target] = nil
-			if CLL_Notify then CLL_Notify("SKY", "Target is whitelisted") end
-		elseif CLL_Notify then
-			CLL_Notify("SKY", "Select a target first")
-		end
-		ST.SkyEnabled = false
-		return
-	end
-	if not target.Character then
-		ST.SkyEnabled = false
-		return
-	end
-
-	-- SAVE position BEFORE spas TP / void TP (restore on disable)
-	SkySavedCF = root.CFrame
-	ST.SkyEnabled = true
-	SkyTargetPlr = target
-	pcall(function()
-		SkySavedCamMode = LocalPlayer.CameraMode
-		local cam = workspace.CurrentCamera
-		SkySavedCamSubject = cam and cam.CameraSubject
-	end)
-
-
-	if SkyWeEnabledSuk then
-		ST.isMultiSuk = false
-		SkyWeEnabledSuk = false
-	end
-
-	-- 1) get Spas (TP to table if needed), 2) go void, 3) shoot head
-	task.spawn(function()
-		pcall(skyEnsureSpas)
-		if not ST.SkyEnabled then return end
-		local live = LocalPlayer.Character
-		local r = live and live:FindFirstChild("HumanoidRootPart")
-		local h = math.clamp(tonumber(ST.SkyHeight) or 300000, 5000, 500000)
-		if r then
-			pcall(function()
-				r.Anchored = false
-				r.CFrame = CFrame.new(r.Position.X, h, r.Position.Z)
-				r.AssemblyLinearVelocity = Vector3.zero
-			end)
-		end
-		pcall(skyEnsureSpas)
-	end)
-
-	pcall(function()
-		LocalPlayer.CameraMode = Enum.CameraMode.LockFirstPerson
-		local cam = workspace.CurrentCamera
-		if cam and hum then
-			cam.CameraType = Enum.CameraType.Custom
-			cam.CameraSubject = hum
-		end
-	end)
-
-	if CLL_Notify then
-		CLL_Notify("SKY / PTP", "→ head " .. (target.DisplayName or target.Name))
-	end
-	pcall(function()
-		if CLL_LogEvent and IsWhitelisted(target) then
-			CLL_LogEvent("target_sky_wl", {
-				targetId = target.UserId,
-				targetName = target.Name,
-				targetDisplay = target.DisplayName,
-				feature = "SKY_ON_WHITELIST",
-			})
-		end
-	end)
-	_G.CLL_SkyActive = true
-	_G.CLL_SkyLastFire = 0
-
-	SkyConn = RunService.RenderStepped:Connect(function()
-		if not ST.SkyEnabled or ST.isUnloaded then return end
-		local myChar = LocalPlayer.Character
-		local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
-		local myHum = myChar and myChar:FindFirstChildOfClass("Humanoid")
-		if not myRoot or not myHum or myHum.Health <= 0 then return end
-
-		local h = math.clamp(tonumber(ST.SkyHeight) or 300000, 5000, 500000)
-		if math.abs(myRoot.Position.Y - h) > 80 then
-			myRoot.CFrame = CFrame.new(myRoot.Position.X, h, myRoot.Position.Z) * (myRoot.CFrame - myRoot.CFrame.Position)
-			myRoot.AssemblyLinearVelocity = Vector3.zero
-		end
-
-		local plr = SkyTargetPlr
-		if not plr or not plr.Parent then
-			stopSky()
-			return
-		end
-		local tChar = plr.Character
-		local tHum = tChar and tChar:FindFirstChildOfClass("Humanoid")
-		local tHead = tChar and tChar:FindFirstChild("Head")
-		local tRoot = tChar and tChar:FindFirstChild("HumanoidRootPart")
-		if not tChar or not tHum or tHum.Health <= 0 or not tHead then
-			return
-		end
-
-				-- Aim at REAL head (never local-pin target — that made Hit spam / 0 damage)
-		local headPos = tHead.Position
-		pcall(function()
-			myRoot.CFrame = CFrame.new(myRoot.Position, Vector3.new(headPos.X, myRoot.Position.Y, headPos.Z))
-			local cam = workspace.CurrentCamera
-			if cam then
-				cam.CFrame = CFrame.lookAt(cam.CFrame.Position, headPos)
-			end
-		end)
-
-local tool = skyEnsureSpas()
-		if tool and tool.Parent ~= myChar then
-			pcall(function() myHum:EquipTool(tool) end)
-			tool = GetSpas and GetSpas()
-		end
-		local delay = math.clamp(tonumber(ST.SkyFireDelay) or 0.08, 0.03, 0.5)
-		local last = tonumber(_G.CLL_SkyLastFire) or 0
-		if tool and tool.Parent == myChar and (os.clock() - last) >= delay then
-			_G.CLL_SkyLastFire = os.clock()
-			pcall(skyFireDirect, tool, tHead)
-		end
-	end)
-end
-
-function toggleSky(v)
-	if v then
-		ST.SkyEnabled = true
-		startSky()
-	else
-		stopSky()
-	end
-end
+-- SKY stubs (feature removed)
+local function skyDestroyClone() end
+local function skyPickTarget() return nil end
+local function skyEnsureSpas() return nil end
+local function skyFireDirect() end
+local function stopSky() ST.SkyEnabled = false end
+local function startSky() ST.SkyEnabled = false end
 
 --// ==================== HEAL LOGIC ====================
 function StartHealLoop()
@@ -4134,16 +3841,14 @@ do
 		local oldIdx
 		oldIdx = hookmetamethod(game, "__index", function(self, key)
 			-- dump: game.VRService.VREnabled gates Q→RIGHT_ARM and G→LEFT_ARM Grabmove
-			if key == "VREnabled" and ST.VREnabled then
-				if self == VRS then return true end
-				local ok, cn = pcall(function() return self.ClassName end)
-				if ok and cn == "VRService" then return true end
+			if key == "VREnabled" and ST.VREnabled and self == VRS then
+				return true
 			end
 			-- only touch Mouse when we already have a cached ref (no GetMouse here)
 			if ST.SilentAimEnabled and cachedMouse and self == cachedMouse and typeof(_G.CLL_AimPos) == "Vector3" then
 				if key == "Hit" or key == "UnitRay" or key == "Target" then
-					-- gun check AFTER identity match so empty hands / combat never rewrite
-					if not silentAimLocalGun() then
+					-- use precomputed flag to avoid FindFirstChild namecall inside __index (stack overflow risk)
+					if not _G.CLL_HasFirearm then
 						return oldIdx(self, key)
 					end
 					if key == "Hit" then
@@ -4924,7 +4629,7 @@ local SHAKE_FX = {
 function shouldBlockFx(name)
 	if not name then return false end
 	local l = string.lower(tostring(name))
-	-- camera shake / fov / shove: ONLY when AntiCamShake or NoRecoil
+	-- camera shake / fov / shove / punch: NoRecoil OR AntiCamShake (old-style: no shot shake)
 	if ST.AntiCamShakeEnabled or ST.NoRecoilEnabled then
 		if SHAKE_FX[name] then
 			-- flash names are not shake — don't fold them here
@@ -4934,8 +4639,8 @@ function shouldBlockFx(name)
 				return true
 			end
 		end
-		if l:find("shake") or l:find("recoil") or l:find("shove") then return true end
-		if ST.NoRecoilEnabled and (l:find("fov") or name == "Fov") then return true end
+		if l:find("shake") or l:find("recoil") or l:find("shove") or l:find("punch") or l:find("kickback") then return true end
+		if ST.NoRecoilEnabled and (l:find("fov") or name == "Fov" or l:find("crosshair")) then return true end
 		if ST.AntiCamShakeEnabled and (l:find("fov") or name == "Fov") then return true end
 	end
 	-- Kill HIGHLIGHT (xray/kill feed glow) — controlled by AntiFlashBlockKill
@@ -5717,25 +5422,37 @@ end
 
 
 local oldNamecall
-oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
+local function namecallBody(self, ...)
 	-- capture method BEFORE any other call. Raycast/Instance inside this hook
 	-- replaces the namecall method, so FireServer never reaches the server.
 	local method = getnamecallmethod()
 	-- capture varargs ONCE — never use ... inside nested non-vararg functions
 	local args = { ... }
+	-- mutations are in-place on args tables; outer hook forwards original ...
+	-- block → swallow call; custom → return values without oldNamecall
 	local function pass()
-		if setnamecallmethod then pcall(setnamecallmethod, method) end
-		return oldNamecall(self, table.unpack(args))
+		return
+	end
+	local function block()
+		rawset(_G, "CLL_NC_BLOCK", true)
+		return
+	end
+	local function customReturn(...)
+		rawset(_G, "CLL_NC_CUSTOM", { n = select("#", ...), ... })
+		return
 	end
 	if type(checkcaller) == "function" then
 		local okc, mine = pcall(checkcaller)
 		if okc and mine then
 			local a2 = args[2]
-			if method == "FireServer" and ST.HitSoundEnabled and (a2 == "Hit" or (type(a2) == "string" and string.lower(a2) == "hit")) then
-				local now = os.clock()
-				if not ST._lastHitSnd or (now - ST._lastHitSnd) > 0.04 then
-					ST._lastHitSnd = now
-					pcall(playCustomHitSound)
+			if method == "FireServer" then
+				local a2l = type(a2) == "string" and string.lower(a2) or ""
+				if ST.HitSoundEnabled and (a2 == "Hit" or a2l == "hit") then
+					local now = os.clock()
+					if not ST._lastHitSnd or (now - ST._lastHitSnd) > 0.04 then
+						ST._lastHitSnd = now
+						pcall(playCustomHitSound)
+					end
 				end
 			end
 			return pass()
@@ -5750,7 +5467,7 @@ oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
 				local origin = cam.CFrame.Position
 				local dir = _G.CLL_AimPos - origin
 				if dir.Magnitude < 0.05 then dir = cam.CFrame.LookVector else dir = dir.Unit end
-				return Ray.new(origin, dir * 10000)
+				return customReturn(Ray.new(origin, dir * 10000))
 			end
 		end
 	end
@@ -5758,7 +5475,7 @@ oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
 	-- Helper BindableEvent:Fire("Fx", ...)
 	if method == "Fire" then
 		if args[1] == "Fx" and shouldBlockFx(args[2]) then
-			return
+			block(); return
 		end
 		-- kill / death sound swap via Helper if game routes there
 		if args[1] == "Fx" then
@@ -5784,10 +5501,10 @@ oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
 		-- block shake/flash on remotes
 		-- only block Fx remote payloads, NEVER tool Fire/Hit/Reload strings
 		if (self == FxRemote or tostring(self and self.Name) == "Fx") and typeof(args[1]) == "string" and shouldBlockFx(args[1]) then
-			return
+			block(); return
 		end
 		if args[1] == "Fx" and shouldBlockFx(args[2]) then
-			return
+			block(); return
 		end
 		-- do NOT shouldBlockFx(args[2]) on gun remotes — broke damage when args[2]=="Hit"/"Fire" matched loosely
 
@@ -5812,14 +5529,21 @@ oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
 					payload.Direction = d.Unit
 				end
 			end
-			if ST.NoSpreadEnabled and typeof(payload.direction) == "Vector3" and payload.direction.Magnitude > 1e-4 then
-				payload.direction = payload.direction.Unit
-				_G.CLL_NoSpreadDir = payload.direction
-				_G.CLL_NoSpreadUntil = os.clock() + 0.12
+			-- classic NoSpread (v12.71): normalize THIS shot dir and lock pellets to it — never camera center
+			if ST.NoSpreadEnabled then
+				local dir = payload.direction or payload.Direction or payload.dir
+				if typeof(dir) == "Vector3" and dir.Magnitude > 1e-4 then
+					local unit = dir.Unit
+					payload.direction = unit
+					payload.Direction = unit
+					payload.dir = unit
+					_G.CLL_NoSpreadDir = unit
+					_G.CLL_NoSpreadUntil = os.clock() + 0.2
+				end
 			end
-			task.defer(function()
-				if typeof(origin) == "Vector3" then pcall(markLocalShot, origin) end
-			end)
+			if typeof(origin) == "Vector3" then
+				pcall(markLocalShot, origin)
+			end
 			return pass()
 		end
 		-- Silent / wallbang: rewrite Hit onto aimed part (otherwise ray hits the wall)
@@ -5881,6 +5605,7 @@ oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
 	end
 
 	-- NoSpread: pin every Helper "Fire Bullet" pellet to the locked dir (no mouse rewrite)
+	-- classic: later pellets follow first locked dir (from real shot, not screen center)
 	if method == "Fire" and ST.NoSpreadEnabled then
 		pcall(function()
 			if args[1] == "Fx" and tostring(args[2]) == "Fire Bullet" then
@@ -5892,12 +5617,13 @@ oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
 					end
 					if locked then
 						payload.direction = locked
+						payload.Direction = locked
 					else
-						-- first pellet this burst becomes the lock
 						if payload.direction.Magnitude > 1e-4 then
 							_G.CLL_NoSpreadDir = payload.direction.Unit
-							_G.CLL_NoSpreadUntil = os.clock() + 0.12
+							_G.CLL_NoSpreadUntil = os.clock() + 0.2
 							payload.direction = _G.CLL_NoSpreadDir
+							payload.Direction = _G.CLL_NoSpreadDir
 						end
 					end
 				end
@@ -5924,6 +5650,32 @@ oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
 		end)
 	end
 	return pass()
+end
+
+-- SAFE namecall: body mutates tables / sets BLOCK or CUSTOM. Original ... forwarded otherwise.
+oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
+	if rawget(_G, "CLL_NC_BUSY") then
+		return oldNamecall(self, ...)
+	end
+	rawset(_G, "CLL_NC_BUSY", true)
+	rawset(_G, "CLL_NC_BLOCK", false)
+	rawset(_G, "CLL_NC_CUSTOM", nil)
+	local method = getnamecallmethod()
+	local ok = pcall(namecallBody, self, ...)
+	local blocked = rawget(_G, "CLL_NC_BLOCK") == true
+	local custom = rawget(_G, "CLL_NC_CUSTOM")
+	rawset(_G, "CLL_NC_BLOCK", false)
+	rawset(_G, "CLL_NC_CUSTOM", nil)
+	rawset(_G, "CLL_NC_BUSY", false)
+	if not ok then
+		return oldNamecall(self, ...)
+	end
+	if blocked then return end
+	if type(custom) == "table" and type(custom.n) == "number" then
+		return table.unpack(custom, 1, custom.n)
+	end
+	if setnamecallmethod then pcall(setnamecallmethod, method) end
+	return oldNamecall(self, ...)
 end)
 
 -- silent aim position outside __namecall
@@ -5931,16 +5683,19 @@ end)
 task.spawn(function()
 	while not ST.isUnloaded do
 		if not ST.SilentAimEnabled then
+			_G.CLL_HasFirearm = false
 			_G.CLL_AimPart = nil
 			_G.CLL_AimPos = nil
 			_G.CLL_AimChar = nil
 			task.wait(0.15)
 		elseif not silentAimLocalGun() then
+			_G.CLL_HasFirearm = false
 			_G.CLL_AimPart = nil
 			_G.CLL_AimPos = nil
 			_G.CLL_AimChar = nil
 			task.wait(0.1)
 		else
+			_G.CLL_HasFirearm = true
 			local ok, part = pcall(GetClosestAimPartInFOV)
 			if ok and part and part.Parent then
 				_G.CLL_AimPart = part
@@ -5970,19 +5725,20 @@ RunService.Heartbeat:Connect(function()
 	end
 end)
 
--- hard anti-camera-shake: freeze CFrame deltas from BodyMovers / humanoid
+-- hard anti-camera-shake (restored from v12.71)
 local lastCamCF = nil
 RunService:BindToRenderStep("CLL_AntiShake", Enum.RenderPriority.Camera.Value + 10, function()
 	if ST.isUnloaded then return end
 	local cam = workspace.CurrentCamera
 	if not cam then return end
 	if ST.AntiCamShakeEnabled or ST.NoRecoilEnabled then
-		-- zero humanoid camera offset / shake attributes
 		local char = LocalPlayer.Character
 		if char then
 			pcall(function()
 				char:SetAttribute("VR_CAMERA_RECOIL", Vector3.zero)
 				char:SetAttribute("CameraShake", Vector3.zero)
+				char:SetAttribute("CameraPunch", Vector3.zero)
+				char:SetAttribute("Recoil", Vector3.zero)
 			end)
 			local hum = char:FindFirstChildOfClass("Humanoid")
 			if hum then
@@ -5990,6 +5746,12 @@ RunService:BindToRenderStep("CLL_AntiShake", Enum.RenderPriority.Camera.Value + 
 					hum.CameraOffset = Vector3.zero
 				end)
 			end
+		end
+		-- FOV punches (recoil) — hold locked FOV every frame
+		if ST.CameraFOVLocked or ST.AntiCamShakeEnabled then
+			pcall(function()
+				cam.FieldOfView = ST.CameraFOVValue or 70
+			end)
 		end
 	end
 	if ST.AntiFlashEnabled then
@@ -6234,64 +5996,7 @@ subscribeTheme(function() local s = fovCircle:FindFirstChildOfClass("UIStroke");
 function cosmeticColor() return CosmeticUseCustom and CosmeticColorCustom or Theme.Accent end
 
 
--- Anti-displace: dump CameraShaker binds at Last+1 — strip + run later
-task.spawn(function()
-	local bindName = "CLL_NoShake"
-	pcall(function() RunService:UnbindFromRenderStep(bindName) end)
-	local function stripShakers()
-		for _, n in ipairs({"forge_updateCameraShake", "VFXRuntimeCameraShaker", "CameraShake", "CameraShakerUpdate"}) do
-			pcall(function() RunService:UnbindFromRenderStep(n) end)
-		end
-	end
-	stripShakers()
-	RunService:BindToRenderStep(bindName, Enum.RenderPriority.Last.Value + 5, function()
-		if ST.isUnloaded then return end
-		stripShakers()
-		local cam = workspace.CurrentCamera
-		local char = LocalPlayer.Character
-		if char then
-			pcall(function()
-				char:SetAttribute("CameraShake", Vector3.zero)
-				char:SetAttribute("VR_CAMERA_RECOIL", Vector3.zero)
-				char:SetAttribute("VR_RIGHT_ARM_RECOIL", CFrame.new())
-				char:SetAttribute("CameraPunch", Vector3.zero)
-				char:SetAttribute("Recoil", Vector3.zero)
-			end)
-			local hum = char:FindFirstChildOfClass("Humanoid")
-			if hum then pcall(function() hum.CameraOffset = Vector3.zero end) end
-		end
-		pcall(function() if cam then cam:SetAttribute("Shake", nil) end end)
-		if ST.AntiFlashEnabled then
-			pcall(function()
-				local pg = LocalPlayer:FindFirstChild("PlayerGui")
-				if not pg then return end
-				for _, n in ipairs({"VFXRuntimeScreenFX", "Flashbang", "Flash", "Blind", "ScreenFX"}) do
-					local g = pg:FindFirstChild(n, true)
-					if g then
-						if g:IsA("GuiObject") then g.Visible = false end
-						if g:IsA("ScreenGui") then g.Enabled = false end
-						for _, c in ipairs(g:GetDescendants()) do
-							if c:IsA("Frame") or c:IsA("ImageLabel") then
-								c.BackgroundTransparency = 1
-								if c:IsA("ImageLabel") then c.ImageTransparency = 1 end
-							end
-							if c:IsA("BlurEffect") or c:IsA("ColorCorrectionEffect") then
-								pcall(function() c.Enabled = false end)
-							end
-						end
-					end
-				end
-				local lighting = game:GetService("Lighting")
-				for _, c in ipairs(lighting:GetChildren()) do
-					if c:IsA("BlurEffect") and (c.Name:lower():find("flash") or c.Size > 8) then
-						c.Size = 0
-					end
-				end
-			end)
-		end
-	end)
-end)
-
+-- Anti-displace/stripShakers REMOVED (v29-style: only CLL_AntiShake + namecall Fx block)
 
 -- Fire-rate assist: while LMB held, clear gun debounces so packets go out faster
 task.spawn(function()
@@ -6430,8 +6135,8 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v12.99g-fv", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
-local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(150, 0), Parent = header })
+local verLabel = label({ Text = "v12.99ae-gs", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(178, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
 		local e = os.clock() - SessionStartTime
@@ -7196,7 +6901,6 @@ function openFeatureDrawer(feat)
 end
 
 local FEAT_STATE = {
-	["SKY"] = function() return ST.SkyEnabled == true end,
 	["Local Invis"] = function() return ST.LocalInvisEnabled == true end,
 	["Walk Speed"] = function() return ST.WalkSpeedEnabled end,
 	["Jump Power"] = function() return ST.JumpPowerEnabled end,
@@ -7281,133 +6985,478 @@ end
 
 
 
--- ==================== LOCAL INVIS (classic FE: far void hop → seat weld → back to ground) ====================
+
+-- ==================== DROPKICK BOOST ====================
+-- Slight forward impulse when a dropkick starts (animation / attribute / remote).
+local _dkBoostUntil = 0
+local _dkSeen = {}
+
+local function applyDropkickBoost()
+	if not ST.DropkickBoostEnabled then return end
+	local now = os.clock()
+	-- hard one-shot: ignore re-triggers for ~1s (full kick window)
+	if now < (_dkBoostUntil or 0) then return end
+	local char = LocalPlayer.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not root or not hum or hum.Health <= 0 then return end
+	local force = math.clamp(tonumber(ST.DropkickBoostForce) or 42, 5, 120)
+	_dkBoostUntil = now + 0.7 -- one boost per kick, allows next kick
+	local look = root.CFrame.LookVector
+	look = Vector3.new(look.X, 0, look.Z)
+	if look.Magnitude < 0.05 then look = Vector3.new(0, 0, -1) else look = look.Unit end
+	-- single impulse only (no per-frame sustain loop)
+	pcall(function()
+		local v = root.AssemblyLinearVelocity
+		root.AssemblyLinearVelocity = Vector3.new(v.X, math.max(v.Y, 0), v.Z) + look * force
+	end)
+end
+
+local function dropkickNameLooks(s)
+	s = string.lower(tostring(s or ""))
+	return s:find("dropkick", 1, true) ~= nil
+		or s:find("drop_kick", 1, true) ~= nil
+		or s:find("drop kick", 1, true) ~= nil
+end
+
+local function dropkickTrackIsStart(track)
+	local n = ""
+	pcall(function()
+		n = tostring(track and track.Name or "")
+		local a = track and track.Animation
+		if a then n = n .. " " .. tostring(a.Name or "") .. " " .. tostring(a.AnimationId or "") end
+	end)
+	local nl = string.lower(n)
+	if not dropkickNameLooks(nl) then return false end
+	-- prefer Start; if name is just "Dropkick" treat as start once
+	if nl:find("end", 1, true) or nl:find("hit", 1, true) or nl:find("bump", 1, true) or nl:find("recover", 1, true) or nl:find("idle", 1, true) then
+		return false
+	end
+	return true -- Start / bare Dropkick / unknown dropkick anim
+end
+
+-- AnimationPlayed + Animator poll + sounds + attribute edge
+task.spawn(function()
+	local function hookHum(hum)
+		if not hum or _dkSeen[hum] then return end
+		_dkSeen[hum] = true
+		pcall(function()
+			hum.AnimationPlayed:Connect(function(track)
+				if not ST.DropkickBoostEnabled then return end
+				if dropkickTrackIsStart(track) then
+					applyDropkickBoost()
+				end
+			end)
+		end)
+		-- also poll playing tracks (some games don't fire AnimationPlayed reliably)
+		task.spawn(function()
+			local last = 0
+			while hum and hum.Parent and not ST.isUnloaded do
+				task.wait(0.05)
+				if not ST.DropkickBoostEnabled then continue end
+				local ok, tracks = pcall(function()
+					local animator = hum:FindFirstChildOfClass("Animator") or hum
+					if animator and animator.GetPlayingAnimationTracks then
+						return animator:GetPlayingAnimationTracks()
+					end
+					return nil
+				end)
+				if ok and type(tracks) == "table" then
+					for _, tr in ipairs(tracks) do
+						if dropkickTrackIsStart(tr) then
+							local t0 = 0
+							pcall(function() t0 = tr.TimePosition or 0 end)
+							-- only near the beginning of the track
+							if t0 < 0.2 then
+								applyDropkickBoost()
+							end
+						end
+					end
+				end
+			end
+		end)
+	end
+	local function hookChar(char)
+		if not char then return end
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		if hum then hookHum(hum) end
+		char.ChildAdded:Connect(function(c)
+			if c:IsA("Humanoid") then hookHum(c) end
+		end)
+		-- Dropkick sound on character = reliable start signal
+		pcall(function()
+			char.DescendantAdded:Connect(function(d)
+				if not ST.DropkickBoostEnabled then return end
+				if d:IsA("Sound") and dropkickNameLooks(d.Name) then
+					d.Played:Connect(function()
+						if ST.DropkickBoostEnabled then applyDropkickBoost() end
+					end)
+					if d.IsPlaying then applyDropkickBoost() end
+				end
+			end)
+			for _, d in ipairs(char:GetDescendants()) do
+				if d:IsA("Sound") and dropkickNameLooks(d.Name) then
+					d.Played:Connect(function()
+						if ST.DropkickBoostEnabled then applyDropkickBoost() end
+					end)
+				end
+			end
+		end)
+	end
+	if LocalPlayer.Character then hookChar(LocalPlayer.Character) end
+	LocalPlayer.CharacterAdded:Connect(hookChar)
+end)
+
+-- Attribute edge detect (false→true only once per kick)
+task.spawn(function()
+	local was = false
+	while not ST.isUnloaded do
+		task.wait(0.1)
+		if not ST.DropkickBoostEnabled then
+			was = false
+			continue
+		end
+		local char = LocalPlayer.Character
+		if not char then was = false; continue end
+		local kicking = char:GetAttribute("Kicking") or char:GetAttribute("Dropkick") or char:GetAttribute("IsDropkick")
+		local on = (kicking == true or kicking == 1 or kicking == "Dropkick")
+		if on and not was then
+			applyDropkickBoost()
+		end
+		was = on and true or false
+	end
+end)
+
+-- ==================== LOCAL INVIS (void orbit + physics ghost) ====================
 local LI = {
-	seat = nil,
-	groundCF = nil,
 	on = false,
+	groundCF = nil,
+	clone = nil,
+	conn = nil,
+	angle = 0,
+	voidCenter = nil,
+	yaw = 0,
+	pitch = 0,
+	camPart = nil,
 }
 
-local function LocalInvisCleanup()
-	for _, n in ipairs({"invischair", "CLL_LocalInvisSeat", "InvisBoxMethod2"}) do
+-- While invis: report shots from CLONE on the map (void body keeps orbiting).
+-- No freeze → enemies don't get a free window; your Fire origin still looks "on map".
+function LI_GetShotOrigin(fallback)
+	if not (ST.LocalInvisEnabled and LI.on and LI.clone) then
+		return fallback
+	end
+	local g = LI.clone
+	local head = g:FindFirstChild("Head")
+	local hrp = g:FindFirstChild("HumanoidRootPart")
+	if head then return head.Position end
+	if hrp then return hrp.Position + Vector3.new(0, 1.5, 0) end
+	return fallback
+end
+function LI_GetShotLook()
+	if LI.clone then
+		local hrp = LI.clone:FindFirstChild("HumanoidRootPart")
+		if hrp then
+			local lv = hrp.CFrame.LookVector
+			local flat = Vector3.new(lv.X, 0, lv.Z)
+			if flat.Magnitude > 0.05 then return flat.Unit end
+		end
+	end
+	local cam = workspace.CurrentCamera
+	if cam then
+		local lv = cam.CFrame.LookVector
+		local flat = Vector3.new(lv.X, 0, lv.Z)
+		if flat.Magnitude > 0.05 then return flat.Unit end
+	end
+	return Vector3.new(0, 0, -1)
+end
+
+local function LI_DestroyClone()
+	if LI.camPart then pcall(function() LI.camPart:Destroy() end); LI.camPart = nil end
+	if LI.clone then pcall(function() LI.clone:Destroy() end); LI.clone = nil end
+end
+
+function LocalInvisCleanup()
+	if LI.conn then pcall(function() LI.conn:Disconnect() end); LI.conn = nil end
+	pcall(function() RunService:UnbindFromRenderStep("CLL_InvisCam") end)
+	LI_DestroyClone()
+	for _, n in ipairs({"invischair", "CLL_LocalInvisSeat", "InvisBoxMethod2", "CLL_InvisGhost"}) do
 		local s = workspace:FindFirstChild(n)
 		if s then pcall(function() s:Destroy() end) end
 	end
-	LI.seat = nil
+	LI.voidCenter = nil
 end
 
-local function LI_SetTransparency(trans)
-	local char = LocalPlayer.Character
+local function LI_SetLocalHidden(char, hidden)
 	if not char then return end
 	for _, part in pairs(char:GetDescendants()) do
-		if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
-			pcall(function() part.Transparency = trans end)
+		if part:IsA("BasePart") then
+			pcall(function() part.LocalTransparencyModifier = hidden and 1 or 0 end)
 		end
 	end
 end
 
-local function SetLocalInvis(on)
+local function LI_MakeGhostClone(char, atCF)
+	LI_DestroyClone()
+	local ok, ghost = pcall(function()
+		char.Archivable = true
+		local g = char:Clone()
+		char.Archivable = false
+		g.Name = "CLL_InvisGhost"
+		for _, d in ipairs(g:GetDescendants()) do
+			if d:IsA("BaseScript") or d:IsA("LocalScript") or d:IsA("Script") then
+				pcall(function() d:Destroy() end)
+			elseif d:IsA("ForceField") or d:IsA("Sound") then
+				pcall(function() d:Destroy() end)
+			end
+		end
+		local hum = g:FindFirstChildOfClass("Humanoid")
+		if hum then
+			hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+			hum.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff
+			pcall(function()
+				hum.MaxHealth = 1e9
+				hum.Health = 1e9
+				hum.WalkSpeed = ST.LocalInvisWalkSpeed or 16
+				hum.JumpPower = 50
+				hum.JumpHeight = 7.2
+				hum.AutoRotate = true
+				hum.PlatformStand = false
+				hum.Sit = false
+			end)
+		end
+		-- real-ish physics: collide + unanchored (not a floating anchored mannequin)
+		for _, p in ipairs(g:GetDescendants()) do
+			if p:IsA("BasePart") then
+				p.Anchored = false
+				p.CanCollide = true
+				pcall(function()
+					p.Massless = false
+					p.CustomPhysicalProperties = PhysicalProperties.new(0.7, 0.3, 0.0, 1, 1)
+					-- semi-transparent ghost
+					if p.Name ~= "HumanoidRootPart" then
+						p.Transparency = math.clamp(p.Transparency, 0.35, 0.85)
+						if p.Transparency < 0.35 then p.Transparency = 0.45 end
+					else
+						p.Transparency = 1
+					end
+				end)
+			elseif p:IsA("Decal") or p:IsA("Texture") then
+				pcall(function() p.Transparency = 0.45 end)
+			end
+		end
+		local hrp = g:FindFirstChild("HumanoidRootPart")
+		if hrp then
+			hrp.CFrame = atCF
+			hrp.Anchored = false
+			hrp.CanCollide = true
+		end
+		-- invisible cam attachment part (CameraSubject as BasePart is stable)
+		local cp = Instance.new("Part")
+		cp.Name = "CLL_CamPart"
+		cp.Size = Vector3.new(0.2, 0.2, 0.2)
+		cp.Transparency = 1
+		cp.CanCollide = false
+		cp.Massless = true
+		cp.Anchored = false
+		cp.Parent = g
+		local head = g:FindFirstChild("Head")
+		if head then
+			cp.CFrame = head.CFrame
+			local w = Instance.new("WeldConstraint")
+			w.Part0 = head
+			w.Part1 = cp
+			w.Parent = cp
+		elseif hrp then
+			cp.CFrame = hrp.CFrame * CFrame.new(0, 1.5, 0)
+			local w = Instance.new("WeldConstraint")
+			w.Part0 = hrp
+			w.Part1 = cp
+			w.Parent = cp
+		end
+		LI.camPart = cp
+		g.Parent = workspace
+		return g
+	end)
+	if ok and ghost then LI.clone = ghost; return ghost end
+	return nil
+end
+
+function SetLocalInvis(on)
 	on = on and true or false
 	ST.LocalInvisEnabled = on
 
 	if not on then
-		local _, _, root = getCharacterParts()
-		local stay = (root and root.CFrame) or LI.groundCF
+		local char, hum, root = getCharacterParts()
+		local stay = LI.groundCF
+		if LI.clone then
+			local cRoot = LI.clone:FindFirstChild("HumanoidRootPart")
+			if cRoot then stay = cRoot.CFrame end
+		end
+		-- unbind cam FIRST (prevents subject fight / stack)
+		pcall(function() RunService:UnbindFromRenderStep("CLL_InvisCam") end)
 		LocalInvisCleanup()
-		LI_SetTransparency(0)
+		LI_SetLocalHidden(char, false)
 		if root and stay then
 			pcall(function()
 				root.AssemblyLinearVelocity = Vector3.zero
+				root.AssemblyAngularVelocity = Vector3.zero
 				root.CFrame = stay
 			end)
 		end
+		task.defer(function()
+			pcall(function()
+				local cam = workspace.CurrentCamera
+				if cam then
+					cam.CameraType = Enum.CameraType.Custom
+					if hum then cam.CameraSubject = hum end
+				end
+			end)
+		end)
 		LI.groundCF = nil
 		LI.on = false
 		if CLL_Notify then CLL_Notify("Local Invis", "OFF") end
 		return
 	end
 
-	if LI.on and LI.seat and LI.seat.Parent then
-		return
-	end
-	LI.on = true
-
+	if LI.on then return end
 	local char, hum, root = getCharacterParts()
-	if not char or not root then
+	if not char or not root or not hum then
 		ST.LocalInvisEnabled = false
-		LI.on = false
 		if CLL_Notify then CLL_Notify("Local Invis", "No character") end
 		return
 	end
 
 	LocalInvisCleanup()
-	LI_SetTransparency(0.75)
+	LI.on = true
 	LI.groundCF = root.CFrame
-	local savedpos = root.CFrame
+	LI.angle = 0
+	local cam0 = workspace.CurrentCamera
+	if cam0 then
+		local look = cam0.CFrame.LookVector
+		LI.yaw = math.atan2(-look.X, -look.Z)
+		LI.pitch = 0
+	end
 
-	-- FAR void (not +100 studs)
-	local voidPos = Vector3.new(
-		root.Position.X + (math.random(0, 1) == 0 and -1 or 1) * math.random(2500, 6000),
-		math.clamp(root.Position.Y + math.random(1200, 3500), 800, 8000),
-		root.Position.Z + (math.random(0, 1) == 0 and -1 or 1) * math.random(2500, 6000)
+	local ghost = LI_MakeGhostClone(char, LI.groundCF)
+	LI_SetLocalHidden(char, true)
+
+	local dist = math.clamp(tonumber(ST.LocalInvisVoidDist) or 2800, 400, 8000)
+	local voidCenter = Vector3.new(
+		root.Position.X + (math.random(0, 1) == 0 and -1 or 1) * dist,
+		math.clamp(root.Position.Y + dist * 0.45, 500, 7000),
+		root.Position.Z + (math.random(0, 1) == 0 and -1 or 1) * dist
 	)
+	LI.voidCenter = voidCenter
 
-	task.spawn(function()
-		local character = LocalPlayer.Character
-		local hrp = character and character:FindFirstChild("HumanoidRootPart")
-		if not hrp or not ST.LocalInvisEnabled then return end
+	for _ = 1, 3 do
+		pcall(function()
+			root.AssemblyLinearVelocity = Vector3.zero
+			root.CFrame = CFrame.new(voidCenter)
+		end)
+		task.wait(0.03)
+		root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+		if not root then break end
+	end
 
-		for _ = 1, 4 do
-			pcall(function()
-				hrp.AssemblyLinearVelocity = Vector3.zero
-				hrp.CFrame = CFrame.new(voidPos)
-				character:MoveTo(voidPos)
-			end)
-			task.wait(0.06)
-			character = LocalPlayer.Character
-			hrp = character and character:FindFirstChild("HumanoidRootPart")
-			if not hrp then return end
-		end
-
-		if not ST.LocalInvisEnabled then
-			LI_SetTransparency(0)
-			LI.on = false
-			return
-		end
-
-		local Seat = Instance.new("Seat")
-		Seat.Name = "invischair"
-		Seat.Anchored = false
-		Seat.CanCollide = false
-		Seat.Transparency = 1
-		Seat.Size = Vector3.new(2, 0.2, 2)
-		Seat.CFrame = hrp.CFrame
-		Seat.Parent = workspace
-		LI.seat = Seat
-
-		local torso = character:FindFirstChild("Torso") or character:FindFirstChild("UpperTorso")
-		if not torso then
-			Seat:Destroy()
-			LI.seat = nil
-			ST.LocalInvisEnabled = false
-			LI.on = false
-			LI_SetTransparency(0)
-			pcall(function() hrp.CFrame = savedpos end)
-			return
-		end
-
-		local Weld = Instance.new("Weld")
-		Weld.Part0 = Seat
-		Weld.Part1 = torso
-		Weld.Parent = Seat
-
-		task.wait()
-		-- client returns to ground (FE desync for others)
-		pcall(function() Seat.CFrame = savedpos end)
-
-		if CLL_Notify then CLL_Notify("Local Invis", "ON") end
+	-- Normal Roblox camera on ghost Humanoid (Custom + CameraSubject).
+	-- No LockCenter / Scriptable — RMB, zoom, shiftlock work like the real char.
+	pcall(function()
+		RunService:BindToRenderStep("CLL_InvisCam", Enum.RenderPriority.Camera.Value + 25, function()
+			if not ST.LocalInvisEnabled or ST.isUnloaded then return end
+			local g = LI.clone
+			local gHum = g and g:FindFirstChildOfClass("Humanoid")
+			local cam = workspace.CurrentCamera
+			if not (cam and gHum) then return end
+			if cam.CameraType ~= Enum.CameraType.Custom then
+				cam.CameraType = Enum.CameraType.Custom
+			end
+			if cam.CameraSubject ~= gHum then
+				cam.CameraSubject = gHum
+			end
+		end)
 	end)
+
+	LI.conn = RunService.Heartbeat:Connect(function(dt)
+		if not ST.LocalInvisEnabled or ST.isUnloaded then return end
+
+		-- real void orbit
+		local ch = LocalPlayer.Character
+		local r = ch and ch:FindFirstChild("HumanoidRootPart")
+		local center = LI.voidCenter
+		local rad = math.clamp(tonumber(ST.LocalInvisOrbitRadius) or 95, 10, 400)
+		-- slow by default: enemies stay unhittable at low speed; high speed breaks YOUR shots
+		local ospd = math.clamp(tonumber(ST.LocalInvisOrbitSpeed) or 1.6, 0.15, 8)
+		if r and center then
+			LI.angle = LI.angle + dt * ospd
+			local pos = center + Vector3.new(
+				math.cos(LI.angle) * rad,
+				math.sin(LI.angle * 0.35) * math.min(6, rad * 0.04),
+				math.sin(LI.angle) * rad
+			)
+			pcall(function()
+				r.CFrame = CFrame.new(pos)
+				r.AssemblyLinearVelocity = Vector3.zero
+				r.AssemblyAngularVelocity = Vector3.zero
+			end)
+		end
+
+		-- ghost: Humanoid:Move + velocity (physics-ish walk/sprint)
+		local g = LI.clone
+		local gRoot = g and g:FindFirstChild("HumanoidRootPart")
+		local gHum = g and g:FindFirstChildOfClass("Humanoid")
+		if not gRoot or not gHum then return end
+
+		-- move relative to camera (same as default character controls)
+		local cam = workspace.CurrentCamera
+		local look = Vector3.new(0, 0, -1)
+		if cam then
+			look = Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z)
+			if look.Magnitude < 0.05 then look = Vector3.new(0, 0, -1) else look = look.Unit end
+		end
+		local right = Vector3.new(-look.Z, 0, look.X)
+		local move = Vector3.zero
+		pcall(function()
+			if UIS:IsKeyDown(Enum.KeyCode.W) then move = move + look end
+			if UIS:IsKeyDown(Enum.KeyCode.S) then move = move - look end
+			if UIS:IsKeyDown(Enum.KeyCode.A) then move = move - right end
+			if UIS:IsKeyDown(Enum.KeyCode.D) then move = move + right end
+		end)
+		local sprint = false
+		pcall(function()
+			sprint = UIS:IsKeyDown(Enum.KeyCode.LeftShift) or UIS:IsKeyDown(Enum.KeyCode.RightShift)
+		end)
+		local walk = tonumber(ST.LocalInvisWalkSpeed) or 16
+		local spr = tonumber(ST.LocalInvisSprintSpeed) or 25
+		local speed = sprint and spr or walk
+
+		pcall(function()
+			gHum.WalkSpeed = speed
+			gHum.AutoRotate = true
+			gHum.PlatformStand = false
+			if move.Magnitude > 0 then
+				gHum:Move(move.Unit, false)
+			else
+				gHum:Move(Vector3.zero, false)
+			end
+			if UIS:IsKeyDown(Enum.KeyCode.Space) then
+				gHum.Jump = true
+			end
+		end)
+		-- DO NOT force CFrame face every frame — lets limbs/physics move naturally
+		-- only prevent falling through void if somehow launched
+		pcall(function()
+			local baseY = (LI.groundCF and LI.groundCF.Position.Y) or gRoot.Position.Y
+			if gRoot.Position.Y < baseY - 50 then
+				gRoot.CFrame = CFrame.new(gRoot.Position.X, baseY, gRoot.Position.Z)
+				gRoot.AssemblyLinearVelocity = Vector3.zero
+			end
+		end)
+	end)
+
+	if CLL_Notify then CLL_Notify("Local Invis", "ON") end
 end
+
 
 function buildCombat()
 	buildFeaturePage(
@@ -7576,15 +7625,32 @@ pages.Combat, "ATTACK", {
 		end },
 		{ name = "No Recoil", initial = false, getState = function() return ST.NoRecoilEnabled end, onToggle = function(v) ST.NoRecoilEnabled = v end, buildDetail = nil },
 		{ name = "Firerate", initial = false, onToggle = function(v) end, buildDetail = function(d) detailSlider(d, 1, "RPS (1-60)", 1, 60, ST.SUK_FIRERATE_RPS, 1, function(v) ST.SUK_FIRERATE_RPS = v end); detailSlider(d, 2, "Fire Delay", 0.01, 0.5, ST.SUK_FireDelay, 0.01, function(v) ST.SUK_FireDelay = v end) end },
-		{ name = "No Spread (Spas/Remington)", initial = false, getState = function() return ST.NoSpreadEnabled end, onToggle = function(v) ST.NoSpreadEnabled = v end, buildDetail = nil },
+		{ name = "No Spread (Spas/Remington)", initial = false, getState = function() return ST.NoSpreadEnabled end, onToggle = function(v) ST.NoSpreadEnabled = v; if not v then _G.CLL_NoSpreadDir = nil end end, buildDetail = nil },
+		{ name = "Dropkick Boost", initial = false, getState = function() return ST.DropkickBoostEnabled end, onToggle = function(v)
+			ST.DropkickBoostEnabled = v and true or false
+		end, buildDetail = function(d)
+			detailSlider(d, 1, "Force", 5, 100, ST.DropkickBoostForce or 42, 1, function(v) ST.DropkickBoostForce = v end)
+			detailSlider(d, 2, "Duration", 0.05, 0.6, ST.DropkickBoostDuration or 0.22, 0.01, function(v) ST.DropkickBoostDuration = v end)
+			local hint = new("TextLabel", {
+				Text = "On each dropkick start pushes you forward. Force = strength, Duration = how long the push lasts.",
+				Font = Enum.Font.Gotham, TextSize = 11, TextColor3 = Theme.Dim,
+				TextWrapped = true, BackgroundTransparency = 1,
+				Size = UDim2.new(1, -16, 0, 36), LayoutOrder = 20, Parent = d,
+			})
+		end },
 		{ name = "Local Invis", initial = false, getState = function() return ST.LocalInvisEnabled end, onToggle = function(v)
 			SetLocalInvis(v)
 		end, buildDetail = function(d)
+			detailSlider(d, 1, "Orbit radius", 10, 300, ST.LocalInvisOrbitRadius or 95, 5, function(v) ST.LocalInvisOrbitRadius = v end)
+			detailSlider(d, 2, "Orbit speed", 0.2, 8, ST.LocalInvisOrbitSpeed or 1.6, 0.1, function(v) ST.LocalInvisOrbitSpeed = v end)
+			detailSlider(d, 3, "Void distance", 400, 6000, ST.LocalInvisVoidDist or 2800, 100, function(v) ST.LocalInvisVoidDist = v end)
+			detailSlider(d, 4, "Walk speed", 8, 30, ST.LocalInvisWalkSpeed or 16, 1, function(v) ST.LocalInvisWalkSpeed = v end)
+			detailSlider(d, 5, "Sprint speed", 16, 40, ST.LocalInvisSprintSpeed or 25, 1, function(v) ST.LocalInvisSprintSpeed = v end)
 			local hint = new("TextLabel", {
-				Text = "FE invis: far void hop + seat, you stay on ground. Disable = remove seat at current pos.",
+				Text = "Real body slow-orbits in the void (no freeze). Fast orbit breaks your own shots.",
 				Font = Enum.Font.Gotham, TextSize = 11, TextColor3 = Theme.Dim,
 				TextWrapped = true, BackgroundTransparency = 1,
-				Size = UDim2.new(1, -16, 0, 48), LayoutOrder = 1, Parent = d,
+				Size = UDim2.new(1, -16, 0, 36), LayoutOrder = 20, Parent = d,
 			})
 		end },
 	})
@@ -7616,9 +7682,6 @@ function buildTarget()
 	slider(scroll, y, L("t_suk_rps"), 1, 60, ST.SUK_FIRERATE_RPS, 1, function(v) ST.SUK_FIRERATE_RPS = v end, function() return ST.SUK_FIRERATE_RPS end, L("d_suk_rps")); y += 58
 	slider(scroll, y, L("t_suk_delay"), 0.01, 0.5, ST.SUK_FireDelay, 0.01, function(v) ST.SUK_FireDelay = v end, function() return ST.SUK_FireDelay end, L("d_suk_delay")); y += 58
 	slider(scroll, y, L("t_suk_targets"), 1, 16, ST.SUK_MaxPerTick, 1, function(v) ST.SUK_MaxPerTick = v end, function() return ST.SUK_MaxPerTick end, L("d_suk_targets")); y += 58
-	toggle(scroll, y, "SKY (PTP)", function(v) toggleSky(v) end, false, function() return ST.SkyEnabled == true end, "Save pos → TP/equip Spas → void → aim HEAD + multi-Hit. Off = return to saved pos. Target from list."); y += 54
-	slider(scroll, y, "SKY Height", 10000, 500000, ST.SkyHeight or 300000, 5000, function(v) ST.SkyHeight = v end, function() return ST.SkyHeight or 300000 end, "Studs above map (default 300000)."); y += 58
-	slider(scroll, y, "SKY Front Dist", 6, 40, ST.SkyFrontDist or 14, 1, function(v) ST.SkyFrontDist = v end, function() return ST.SkyFrontDist or 14 end, "How far the local puppet stands in front of you."); y += 58
 
 	toggle(scroll, y, "SUK Head Expand", function(v) ST.SUK_HeadExpand = v end, true, function() return ST.SUK_HeadExpand ~= false end, "Invisible local head enlarge on targets so Hit registers more reliably."); y += 54
 	slider(scroll, y, "Head Expand Size", 1.5, 10, ST.SUK_HeadExpandSize or 4.5, 0.5, function(v) ST.SUK_HeadExpandSize = v end, function() return ST.SUK_HeadExpandSize or 4.5 end, "Local head cube size while SUK fires."); y += 58
@@ -7712,7 +7775,7 @@ function buildKeybinds()
 		{ "ESP", "ESP" }, { "Hitbox", "Hitbox" }, { "Fly", "Fly" }, { "Walk Speed", "WalkSpeed" }, { "Jump Power", "JumpPower" },
 		{ "Heal", "Heal" }, { "Silent Aim", "SilentAim" }, { "China Hat", "ChinaHat" }, { "Wings", "Wings" }, { "Anti-Lag", "AntiLag" }, { "Spin", "Spin" },
         { "Teleport Heal", "TeleportHeal" }, { "Teleport Cursor", "TeleportCursor" }, { "Reload Spas", "ReloadSpas" },
-		{ "???", "MenuMusic" }, { "SKY", "Sky" }, { "Local Invis", "LocalInvis" },
+		{ "???", "MenuMusic" }, { "Local Invis", "LocalInvis" },
 	}
 	for i, item in ipairs(bindRows) do
 		local title, keyName = item[1], item[2]
@@ -7968,7 +8031,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v12.99g-fv"
+	vBuild.Text = "v12.99ae-gs"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
@@ -8207,7 +8270,6 @@ function buildSettings()
 	toggle(leftScroll, y, L("t_wm"), function(v) ST.WatermarkMainVisible = v; if watermarkMain then watermarkMain.Visible = v end end, true, function() return ST.WatermarkMainVisible end, L("d_wm")); y += 48
 	toggle(leftScroll, y, L("t_wm_binds"), function(v) ST.WatermarkBindsVisible = v; watermarkBinds.Visible = v end, true, function() return ST.WatermarkBindsVisible end, L("d_wm_binds")); y += 48
 	toggle(leftScroll, y, L("t_wm_world"), function(v) ST.WatermarkWorldVisible = v; watermarkWorld.Visible = v end, true, function() return ST.WatermarkWorldVisible end, L("d_wm_world")); y += 54
-	toggle(leftScroll, y, L("t_wm_ammo"), function(v) ST.WatermarkAmmoVisible = v; if ammoLbl then ammoLbl.Visible = v end end, true, function() return ST.WatermarkAmmoVisible end, L("d_wm_ammo")); y += 54
 	
 	local animLbl = label({ Text = "UI Animation: " .. tostring(AnimName), TextSize = 13, Size = UDim2.new(1, -40, 0, 20), Position = UDim2.fromOffset(PAD, y), Parent = leftScroll }); y += 25
 	local animBtn = new("TextButton", { Text = "Cycle preset", Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Theme.Text, Size = UDim2.fromOffset(120, 28), Position = UDim2.fromOffset(PAD, y), BackgroundColor3 = Theme.Row, AutoButtonColor = false, Parent = leftScroll }, { corner(8), stroke() }); y += 48
@@ -8317,6 +8379,7 @@ function buildSettings()
 			while os.clock() < hardDeadline and false do task.wait(0.05) end
 		end)
 		ST.isUnloaded = true
+	pcall(MenuCursor_Set, false)
 		pcall(function() if SetLocalInvis then SetLocalInvis(false) end end)
 		pcall(function() if LocalInvisCleanup then LocalInvisCleanup() end end)
 		pcall(function()
@@ -8453,8 +8516,6 @@ function buildSettings()
 			end
 		end)
 		pcall(function() table.clear(Hitbox_Cache) end)
-		pcall(function() if ammoGui then ammoGui:Destroy() end end)
-		pcall(function() if ammoLbl then ammoLbl:Destroy() end end)
 		pcall(function() if menuGridConn then menuGridConn:Disconnect() end end)
 pcall(function() if menuGridFolder then menuGridFolder:Destroy() end end)
 pcall(function() if watermarkMain then watermarkMain:Destroy() end end)
@@ -8692,7 +8753,7 @@ pcall(function() if watermarkMain then watermarkMain:Destroy() end end)
 		for k, v in pairs(Keys) do keys[k] = keycodeToStr(v) end
 		local stSkip = {
 			isUnloaded = true, isBinding = true, reloadInProgress = true, isBlockActive = true,
-			_reloadRunning = true, _sukChamber = true, SkyEnabled = true,
+			_reloadRunning = true, _sukChamber = true, 
 			HealEnabled = true, FlyEnabled = true, NoClipEnabled = true, isMultiSuk = true,
 			VREnabled = true, _spasPickupBusy = true, _reloadStartedAt = true,
 		}
@@ -8803,7 +8864,7 @@ function applyConfig(data)
 			local skipKeys = {
 				isUnloaded = true, isBinding = true, reloadInProgress = true, isBlockActive = true,
 				_reloadRunning = true, _sukChamber = true, VREnabled = true,
-				SkyEnabled = true, HealEnabled = true,
+				HealEnabled = true,
 				FlyEnabled = true, NoClipEnabled = true, isMultiSuk = true,
 				_spasPickupBusy = true, _reloadStartedAt = true,
 				-- LocalInvisEnabled allowed in config
@@ -9116,9 +9177,7 @@ function applyConfig(data)
 			pcall(function()
 				if watermarkMain then watermarkMain.Visible = ST.WatermarkMainVisible ~= false end
 				if watermarkBinds then watermarkBinds.Visible = ST.WatermarkBindsVisible ~= false end
-				if watermarkWorld then watermarkWorld.Visible = ST.WatermarkWorldVisible ~= false end
-				if ammoLbl then ammoLbl.Visible = ST.WatermarkAmmoVisible ~= false end
-			end)
+				if watermarkWorld then watermarkWorld.Visible = ST.WatermarkWorldVisible ~= false end			end)
 			-- grid: restore from config if user had it on — do NOT force off
 			pcall(function()
 				if rebuildMenuGrid then rebuildMenuGrid() end
@@ -9695,8 +9754,13 @@ buildFeaturePage(pages.Effects, "EFFECTS", {
 	{ name = "Camera FOV Lock", nameKey = "t_fovlock", descKey = "d_fovlock", initial = false, onToggle = function(s)
 		ST.CameraFOVLocked = s
 		ST.AntiCamShakeEnabled = s  -- locks FOV + kills Helper Camera Shake / Alt / Crosshair Shove
-		if not s then
-			workspace.CurrentCamera.FieldOfView = 70
+		if s then
+			pcall(function()
+				ST.CameraFOVValue = ST.CameraFOVValue or workspace.CurrentCamera.FieldOfView
+				workspace.CurrentCamera.FieldOfView = ST.CameraFOVValue
+			end)
+		else
+			pcall(function() workspace.CurrentCamera.FieldOfView = 70 end)
 			ST.AntiCamShakeEnabled = false
 		end
 	end, buildDetail = function(d)
@@ -10101,148 +10165,7 @@ local bindsLbl = label({
 })
 wmMakeDraggable(watermarkBinds)
 
--- Ammo watermark (under cursor) — ClientAmmo of last held gun
-ST.WatermarkAmmoVisible = ST.WatermarkAmmoVisible ~= false
-local ammoGui = Instance.new("ScreenGui")
-ammoGui.Name = "CLL_AmmoWM"
-ammoGui.ResetOnSpawn = false
-ammoGui.IgnoreGuiInset = true
-ammoGui.DisplayOrder = 999
-ammoGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-pcall(function()
-	if gethui then ammoGui.Parent = gethui() end
-end)
-if not ammoGui.Parent then
-	pcall(function() ammoGui.Parent = game:GetService("CoreGui") end)
-end
-if not ammoGui.Parent then
-	pcall(function() ammoGui.Parent = LocalPlayer:FindFirstChild("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui", 2) end)
-end
-local ammoLbl = Instance.new("TextLabel")
-ammoLbl.Name = "Ammo"
-ammoLbl.BackgroundColor3 = Color3.fromRGB(20, 20, 28)
-ammoLbl.BackgroundTransparency = 0.35
-ammoLbl.BorderSizePixel = 0
-ammoLbl.Size = UDim2.fromOffset(90, 24)
-ammoLbl.AnchorPoint = Vector2.new(0.5, 0)
-ammoLbl.Font = Enum.Font.GothamBold
-ammoLbl.TextSize = 15
-ammoLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
-ammoLbl.TextStrokeTransparency = 0.5
-ammoLbl.Text = "— / —"
-ammoLbl.Visible = ST.WatermarkAmmoVisible
-ammoLbl.Parent = ammoGui
-do
-	local c = Instance.new("UICorner")
-	c.CornerRadius = UDim.new(0, 6)
-	c.Parent = ammoLbl
-end
-local lastHeldTool = nil
-local lastClientAmmo, lastMaxAmmo = nil, nil
-
-function refreshAmmoLabel()
-	if not ST.WatermarkAmmoVisible then
-		ammoLbl.Visible = false
-		return
-	end
-	ammoLbl.Visible = true
-	if lastClientAmmo ~= nil then
-		ammoLbl.Text = string.format("%d / %d", lastClientAmmo, lastMaxAmmo or 0)
-	else
-		ammoLbl.Text = "— / —"
-	end
-end
-
-local _ammoHooked = setmetatable({}, { __mode = "k" })
-function trackToolAmmo(tool)
-	if not tool or not tool:IsA("Tool") then return end
-	lastHeldTool = tool
-	if _ammoHooked[tool] then
-		-- already hooked — just refresh numbers
-		pcall(function()
-			local cur = tool:GetAttribute("ClientAmmo")
-			if cur == nil then cur = tool:GetAttribute("CurrentAmmo") end
-			if cur == nil then
-				local v = tool:FindFirstChild("CurrentAmmo")
-				if v and (v:IsA("IntValue") or v:IsA("NumberValue")) then cur = v.Value end
-			end
-			local maxA = tool:GetAttribute("MaxAmmo")
-			if maxA == nil then
-				local v = tool:FindFirstChild("MaxAmmo")
-				if v and (v:IsA("IntValue") or v:IsA("NumberValue")) then maxA = v.Value end
-			end
-			lastClientAmmo = tonumber(cur)
-			lastMaxAmmo = tonumber(maxA) or lastMaxAmmo
-			refreshAmmoLabel()
-		end)
-		return
-	end
-	_ammoHooked[tool] = true
-	local reading = false
-	local function read()
-		if reading then return end
-		reading = true
-		pcall(function()
-			if not tool or not tool.Parent then return end
-			local cur = tool:GetAttribute("ClientAmmo")
-			if cur == nil then cur = tool:GetAttribute("CurrentAmmo") end
-			if cur == nil then
-				local v = tool:FindFirstChild("CurrentAmmo")
-				if v and (v:IsA("IntValue") or v:IsA("NumberValue")) then cur = v.Value end
-			end
-			local maxA = tool:GetAttribute("MaxAmmo")
-			if maxA == nil then
-				local v = tool:FindFirstChild("MaxAmmo")
-				if v and (v:IsA("IntValue") or v:IsA("NumberValue")) then maxA = v.Value end
-			end
-			lastClientAmmo = tonumber(cur)
-			lastMaxAmmo = tonumber(maxA) or lastMaxAmmo
-			refreshAmmoLabel()
-		end)
-		reading = false
-	end
-	task.defer(read)
-	pcall(function()
-		tool:GetAttributeChangedSignal("ClientAmmo"):Connect(read)
-		tool:GetAttributeChangedSignal("CurrentAmmo"):Connect(read)
-		tool:GetAttributeChangedSignal("MaxAmmo"):Connect(read)
-	end)
-	pcall(function()
-		local v = tool:FindFirstChild("CurrentAmmo")
-		if v and (v:IsA("IntValue") or v:IsA("NumberValue")) then
-			v.Changed:Connect(read)
-		end
-		local v2 = tool:FindFirstChild("MaxAmmo")
-		if v2 and (v2:IsA("IntValue") or v2:IsA("NumberValue")) then
-			v2.Changed:Connect(read)
-		end
-	end)
-end
-
-function hookCharTools(char)
-	if not char then return end
-	char.ChildAdded:Connect(function(ch)
-		if ch:IsA("Tool") then trackToolAmmo(ch) end
-	end)
-	char.ChildRemoved:Connect(function(ch)
-		if ch:IsA("Tool") and ch == lastHeldTool then
-			-- keep last ammo numbers displayed
-			refreshAmmoLabel()
-		end
-	end)
-	local t = char:FindFirstChildOfClass("Tool")
-	if t then trackToolAmmo(t) end
-end
-if LocalPlayer.Character then hookCharTools(LocalPlayer.Character) end
-LocalPlayer.CharacterAdded:Connect(hookCharTools)
-
-RunService.RenderStepped:Connect(function()
-	if ST.isUnloaded then return end
-	refreshAmmoLabel()
-	if not ammoLbl or not ammoLbl.Visible then return end
-	local m = UIS:GetMouseLocation()
-	ammoLbl.Position = UDim2.fromOffset(m.X, m.Y + 26)
-end)
+-- Ammo watermark removed (lag source)
 
 task.spawn(function()
 	local frames, acc = 0, 0
@@ -10295,6 +10218,140 @@ task.spawn(function()
 end)
 
 
+
+-- ==================== MENU CURSOR (only while menu open, no lag) ====================
+local MenuCursor = {
+	gui = nil,
+	root = nil,
+	dot = nil,
+	ring = nil,
+	active = false,
+	_oldIcon = true,
+}
+
+local function MenuCursor_Ensure()
+	if MenuCursor.gui and MenuCursor.gui.Parent then return end
+	local parent = (gethui and gethui()) or game:GetService("CoreGui")
+	local sg = Instance.new("ScreenGui")
+	sg.Name = "CLL_MenuCursor"
+	sg.ResetOnSpawn = false
+	sg.IgnoreGuiInset = true
+	sg.DisplayOrder = 10000
+	sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	sg.Enabled = false
+	sg.Parent = parent
+	MenuCursor.gui = sg
+
+	local root = Instance.new("Frame")
+	root.Name = "Root"
+	root.BackgroundTransparency = 1
+	root.Size = UDim2.fromOffset(22, 22)
+	root.AnchorPoint = Vector2.new(0.5, 0.5)
+	root.Position = UDim2.fromOffset(0, 0)
+	root.ZIndex = 100
+	root.Parent = sg
+	MenuCursor.root = root
+
+	-- soft glow ring
+	local ring = Instance.new("Frame")
+	ring.Name = "Ring"
+	ring.AnchorPoint = Vector2.new(0.5, 0.5)
+	ring.Position = UDim2.fromScale(0.5, 0.5)
+	ring.Size = UDim2.fromOffset(18, 18)
+	ring.BackgroundColor3 = Theme.Accent
+	ring.BackgroundTransparency = 0.82
+	ring.BorderSizePixel = 0
+	ring.ZIndex = 101
+	ring.Parent = root
+	Instance.new("UICorner", ring).CornerRadius = UDim.new(1, 0)
+	local rs = Instance.new("UIStroke")
+	rs.Color = Theme.Accent
+	rs.Thickness = 1.2
+	rs.Transparency = 0.25
+	rs.Parent = ring
+	MenuCursor.ring = ring
+
+	-- center diamond / pointer tip
+	local tip = Instance.new("Frame")
+	tip.Name = "Tip"
+	tip.AnchorPoint = Vector2.new(0.5, 0.5)
+	tip.Position = UDim2.fromScale(0.5, 0.5)
+	tip.Size = UDim2.fromOffset(8, 8)
+	tip.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	tip.BorderSizePixel = 0
+	tip.Rotation = 45
+	tip.ZIndex = 103
+	tip.Parent = root
+	Instance.new("UICorner", tip).CornerRadius = UDim.new(0, 2)
+	local ts = Instance.new("UIStroke")
+	ts.Color = Theme.Accent
+	ts.Thickness = 1.5
+	ts.Transparency = 0.1
+	ts.Parent = tip
+	MenuCursor.dot = tip
+
+	-- tiny accent core
+	local core = Instance.new("Frame")
+	core.Name = "Core"
+	core.AnchorPoint = Vector2.new(0.5, 0.5)
+	core.Position = UDim2.fromScale(0.5, 0.5)
+	core.Size = UDim2.fromOffset(3, 3)
+	core.BackgroundColor3 = Theme.Accent
+	core.BorderSizePixel = 0
+	core.ZIndex = 104
+	core.Parent = root
+	Instance.new("UICorner", core).CornerRadius = UDim.new(1, 0)
+end
+
+local function MenuCursor_SyncTheme()
+	pcall(function()
+		if MenuCursor.ring then
+			MenuCursor.ring.BackgroundColor3 = Theme.Accent
+			local s = MenuCursor.ring:FindFirstChildOfClass("UIStroke")
+			if s then s.Color = Theme.Accent end
+		end
+		if MenuCursor.dot then
+			local s = MenuCursor.dot:FindFirstChildOfClass("UIStroke")
+			if s then s.Color = Theme.Accent end
+		end
+		local core = MenuCursor.root and MenuCursor.root:FindFirstChild("Core")
+		if core then core.BackgroundColor3 = Theme.Accent end
+	end)
+end
+
+local function MenuCursor_Set(on)
+	MenuCursor_Ensure()
+	MenuCursor_SyncTheme()
+	on = on and true or false
+	MenuCursor.active = on
+	if MenuCursor.gui then MenuCursor.gui.Enabled = on end
+	pcall(function()
+		if on then
+			MenuCursor._oldIcon = UIS.MouseIconEnabled
+			UIS.MouseIconEnabled = false
+			local p = UIS:GetMouseLocation()
+			if MenuCursor.root then
+				MenuCursor.root.Position = UDim2.fromOffset(p.X, p.Y)
+			end
+		else
+			UIS.MouseIconEnabled = true
+		end
+	end)
+end
+
+-- InputChanged = immediate (no RenderStepped lag)
+pcall(function()
+	UIS.InputChanged:Connect(function(input)
+		if not MenuCursor.active then return end
+		if input.UserInputType ~= Enum.UserInputType.MouseMovement then return end
+		local root = MenuCursor.root
+		if not root then return end
+		-- GetMouseLocation is inset-aware with IgnoreGuiInset ScreenGui
+		local p = UIS:GetMouseLocation()
+		root.Position = UDim2.fromOffset(p.X, p.Y)
+	end)
+end)
+
 -- Open / Close
 local isOpen = false
 local tweens = {}
@@ -10312,6 +10369,7 @@ function setOpen(state)
 	-- 10.8 menu motion + hard fallbacks (no stuck glass / no nil crash / no stuck open)
 	if state == isOpen then return end
 	isOpen = state
+	pcall(MenuCursor_Set, state)
 	for _, t in ipairs(tweens) do pcall(function() t:Cancel() end) end
 	table.clear(tweens)
 	if not window then return end
@@ -10557,14 +10615,7 @@ if pressed(Keys.SUK) then
 			CLL_Notify("???", ST.MenuMusicEnabled and "ON" or "OFF")
 		end
 	elseif pressed(Keys.Sky) then
-		local on = not ST.SkyEnabled
-		toggleSky(on)
-		ST.SkyEnabled = on and true or false
-		-- sync menu toggle like other binds
-		SyncAllToggles()
-		if CLL_Notify then
-			CLL_Notify("SKY", on and "ON" or "OFF")
-		end
+		if CLL_Notify then CLL_Notify("SKY", "removed") end
 	elseif pressed(Keys.LocalInvis) then
 		SetLocalInvis(not ST.LocalInvisEnabled)
 		SyncAllToggles()
@@ -10710,12 +10761,16 @@ RunService.RenderStepped:Connect(function()
 		if char then
 			pcall(function()
 				char:SetAttribute("VR_CAMERA_RECOIL", Vector3.zero)
+				char:SetAttribute("CameraShake", Vector3.zero)
 			end)
 		end
-		-- Camera Shake Alt multiplies CFrame by random offset — snap subject back
-		if cam and hum and cam.CameraType == Enum.CameraType.Custom then
+		-- only snap FOV if locked and drifted (writing every frame fed CameraModule overflow)
+		if cam and ST.CameraFOVLocked then
 			pcall(function()
-				cam.CameraSubject = hum
+				local want = ST.CameraFOVValue or 70
+				if math.abs((cam.FieldOfView or 70) - want) > 0.2 then
+					cam.FieldOfView = want
+				end
 			end)
 		end
 	end
