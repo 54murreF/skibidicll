@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v12.99ae-gs (v29 anti-shake, no stripShakers)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v13.00-cq (shotgun cursor dir (muzzle to Mouse.Hit))                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -74,19 +74,19 @@ local ST = {
 	reloadInProgress = false,
 	PermanentReloadEnabled = false,
 	NoRecoilEnabled = false,
-	AntiFlashEnabled = true,
+	AntiFlashEnabled = false,
 	AntiFlashBlockKill = true,
 	AntiFlashBlockBang = true,
 	KillHighlightEnabled = true,
 	KillHighlightDuration = 0.55,
 	KillHighlightFade = 0.65,
 	KillHighlightColor = Color3.fromRGB(40, 160, 255),
-	KillEffectStyle = "All",
-	KillBeamEnabled = true,
+	KillEffectStyle = "Highlight",
+	KillBeamEnabled = false,
 	KillFxHighlight = true,
-	KillFxPillar = true,
-	KillFxBurst = true,
-	KillFxShock = true,
+	KillFxPillar = false,
+	KillFxBurst = false,
+	KillFxShock = false,
 	KillFxShards = false,
 	KillFxHalo = false,
 	KillFxFlash = false,
@@ -170,9 +170,9 @@ local ST = {
 	ESPShowRagdoll = true,
 
 	TracerDuration = 0.5,
-	TracerSelfEnabled = true,
-	TracerOthersEnabled = true,
-	TracerFriendsEnabled = true,
+	TracerSelfEnabled = false,
+	TracerOthersEnabled = false,
+	TracerFriendsEnabled = false,
 	TracersOthers = true,
 	VREnabled = false,
 	VRShakeEnabled = false,
@@ -182,7 +182,7 @@ local ST = {
 	VRSwingReach = 2.5,   -- how far the slap travels forward
 	VRShakeIntensity = 0.5,
 	SkyColorEnabled = false,
-	KeybindWatermarkVisible = true,
+	KeybindWatermarkVisible = false,
 	isBinding = false,
 	HealEnabled = false,
 	HealFlyHeight = 3.5,
@@ -219,10 +219,34 @@ local ST = {
 	MenuGridColor = Color3.fromRGB(80, 140, 255),
 	MenuBgStyle = "grid",
 	MenuGridRotation = 0,
+	MenuBgColorEnabled = false,
+	MenuBgColor = Color3.fromRGB(14, 14, 20),
+	MenuGradientEnabled = false,
+	MenuGradientColor2 = Color3.fromRGB(40, 20, 70),
+	MenuGradientRotation = 45,
+	MenuPanelAccentEnabled = false,
+	MenuPanelAccentStrength = 0.14,
+	MenuPanelGradientEnabled = false,
+	MenuPanelGradientRotation = 90,
+	MenuPanelGradColor1 = Color3.fromRGB(24, 26, 36),
+	MenuPanelGradColor2 = Color3.fromRGB(55, 90, 180),
+	MenuGridUnderHeader = true,
+	MenuGridUnderSidebar = true,
+	MenuSidebarTransparency = 0,
+	MenuContentTransparency = 1,
+	MenuHeaderTransparency = 1,
+	DamageNumbersEnabled = true,
+	DamageNumbersScale = 1,
+	DamageNumbersDuration = 0.95,
+	DamageNumbersBounce = 1.15,
+	DamageNumbersColor = Color3.fromRGB(255, 95, 110),
+	DamageNumbersHeadColor = Color3.fromRGB(255, 210, 70),
+	DamageNumbersOutline = true,
+	DamageNumbersMaxDist = 450,
 	AccentH = 220, AccentS = 0.78, AccentV = 1,
-	WatermarkMainVisible = true,
-	WatermarkBindsVisible = true,
-	WatermarkWorldVisible = true,
+	WatermarkMainVisible = false,
+	WatermarkBindsVisible = false,
+	WatermarkWorldVisible = false,
 	isUnloaded = false,
 	SilentAimEnabled = false,
 	MenuMusicEnabled = false,
@@ -234,8 +258,8 @@ local ST = {
 	SilentAimMissEnabled = false,
 	SilentAimMissPct = 15,
 	SilentAimNPCs = false,
-	RealCrosshairEnabled = true,
-	TrueCrosshairEnabled = true,
+	RealCrosshairEnabled = false,
+	TrueCrosshairEnabled = false,
 	SkyEnabled = false,
 	SkyHeight = 300000,
 	SkyFrontDist = 14,
@@ -252,6 +276,7 @@ local ST = {
 	DropkickBoostDuration = 0.22,
 
 	NoSpreadEnabled = false,
+	ShotgunDumpEnabled = false,
 	HitSoundEnabled = false,
 	HitSoundVolume = 0.9,
 	HitSoundPreset = "Click",
@@ -626,7 +651,7 @@ local lastLocalShotAt = 0
 local lastMeleeAt = 0
 local lastLocalShotOrigin = nil
 function markLocalShot(origin)
-	-- no timers/windows — only remember last origin for optional distance checks
+	lastLocalShotAt = os.clock()
 	if typeof(origin) == "Vector3" then
 		lastLocalShotOrigin = origin
 	end
@@ -1710,9 +1735,9 @@ function GetTargets()
             local folder = workspace:FindFirstChild("Humans")
             if folder then
                 for _, inst in ipairs(folder:GetChildren()) do
-                    if inst:IsA("Model") and not Players:GetPlayerFromCharacter(inst) then
+                    if inst:IsA("Model") and not Players:GetPlayerFromCharacter(inst) and not isLocalInvisGhost(inst) then
                         local n = string.lower(inst.Name or "")
-                        local skip = n:find("door") or n:find("handle") or n:find("prop") or n == "handle"
+                        local skip = n:find("door") or n:find("handle") or n:find("prop") or n == "handle" or n:find("cll_invis")
                         local hum = inst:FindFirstChildOfClass("Humanoid")
                         local head = inst:FindFirstChild("Head")
                         local hrp = inst:FindFirstChild("HumanoidRootPart")
@@ -1726,7 +1751,7 @@ function GetTargets()
             end
         end
         for _, char in ipairs(NPC_List) do
-            if char and char.Parent then
+            if char and char.Parent and not isLocalInvisGhost(char) then
                 local head = char:FindFirstChild("Head")
                 local hum = char:FindFirstChildOfClass("Humanoid")
                 if head and hum and hum.Health > 0 then
@@ -1812,6 +1837,8 @@ end
 
 local lastSpasPickup = 0
 function EnsureSpasEquipped()
+	if ST._lastEquipTry and (os.clock() - ST._lastEquipTry) < 0.15 then return end
+	ST._lastEquipTry = os.clock()
 	local tool = GetSpas()
 	local char = LocalPlayer.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -2142,6 +2169,7 @@ local function sukGetToolFast()
 	end
 	return tool
 end
+
 
 function MultiFireAt()
 	if ST.reloadInProgress or ST._reloadRunning then return end
@@ -2626,7 +2654,7 @@ function FireNormalGun(tool)
 end
 
 
---// SKY fully removed in v12.99ac-gs; overflow/shake fix in v12.99ad-gs
+--// SKY fully removed in v13.00; overflow/shake fix in v13.00
 
 
 -- SKY stubs (feature removed)
@@ -3032,7 +3060,12 @@ RunService.RenderStepped:Connect(function()
 	local tool = char and char:FindFirstChildOfClass("Tool")
 	local fp = tool and (tool:FindFirstChild("Firepoint", true) or (tool:FindFirstChild("Base") and tool.Base:FindFirstChild("Firepoint")))
 	local origin = (fp and fp.WorldPosition) or cam.CFrame.Position
-	local mouse = LocalPlayer:GetMouse()
+	local mouse = _G.CLL_Mouse
+	if not mouse then
+		aimDot.Visible = false
+		aimRing.Visible = false
+		return
+	end
 	local dir = (mouse.Hit.Position - origin)
 	if dir.Magnitude < 0.01 then
 		aimDot.Visible = false
@@ -3282,12 +3315,27 @@ function applyHitboxTo(char)
 end
 
 -- NEVER workspace:GetDescendants() — that freezes ~every 1–2s on big maps
+function isLocalInvisGhost(model)
+	if not model then return true end
+	local clone = rawget(_G, "CLL_InvisClone")
+	if clone and model == clone then return true end
+	local okAttr, attr = pcall(function() return model:GetAttribute("CLL_LocalGhost") end)
+	if okAttr and attr == true then return true end
+	local n = tostring(model.Name or "")
+	if n == "CLL_InvisGhost" or n == "CLL_LocalInvis" or n:find("CLL_Invis", 1, true) then
+		return true
+	end
+	return false
+end
+_G.CLL_IsLocalInvisGhost = isLocalInvisGhost
+
 function refreshNPCList()
 	table.clear(NPC_List)
 	local seen = {}
 	local function consider(model)
 		if not model or seen[model] then return end
 		seen[model] = true
+		if isLocalInvisGhost(model) then return end
 		if Players:GetPlayerFromCharacter(model) then return end
 		local hum = model:FindFirstChildOfClass("Humanoid")
 		if not hum or hum.Health <= 0 then return end
@@ -3830,7 +3878,10 @@ do
 		-- NEVER call GetMouse() inside __index — that re-enters the hook → C stack overflow
 		local cachedMouse = nil
 		local function refreshMouse()
-			pcall(function() cachedMouse = LocalPlayer:GetMouse() end)
+			pcall(function()
+				cachedMouse = LocalPlayer:GetMouse()
+				_G.CLL_Mouse = cachedMouse
+			end)
 		end
 		refreshMouse()
 		pcall(function()
@@ -3838,33 +3889,15 @@ do
 				task.defer(refreshMouse)
 			end)
 		end)
-		local oldIdx
-		oldIdx = hookmetamethod(game, "__index", function(self, key)
-			-- dump: game.VRService.VREnabled gates Q→RIGHT_ARM and G→LEFT_ARM Grabmove
-			if key == "VREnabled" and ST.VREnabled and self == VRS then
-				return true
-			end
-			-- only touch Mouse when we already have a cached ref (no GetMouse here)
-			if ST.SilentAimEnabled and cachedMouse and self == cachedMouse and typeof(_G.CLL_AimPos) == "Vector3" then
-				if key == "Hit" or key == "UnitRay" or key == "Target" then
-					-- use precomputed flag to avoid FindFirstChild namecall inside __index (stack overflow risk)
-					if not _G.CLL_HasFirearm then
-						return oldIdx(self, key)
-					end
-					if key == "Hit" then
-						return CFrame.new(_G.CLL_AimPos)
-					elseif key == "UnitRay" then
-						local origin = workspace.CurrentCamera and workspace.CurrentCamera.CFrame.Position or _G.CLL_AimPos
-						local dir = _G.CLL_AimPos - origin
-						if dir.Magnitude < 0.05 then dir = Vector3.new(0, 0, -1) else dir = dir.Unit end
-						return Ray.new(origin, dir * 5000)
-					elseif key == "Target" and typeof(_G.CLL_AimPart) == "Instance" and _G.CLL_AimPart.Parent then
-						return _G.CLL_AimPart
-					end
-				end
-			end
-			return oldIdx(self, key)
-		end)
+		-- Index/namecall hooks are LAZY: installed only when a feature needs them.
+		-- A pass-through hook still costs +1 C frame per call; gun clients nest deep → overflow
+		-- even with every ST flag off. So do not hook until Silent/VR (index) or silent/nospread/fx (namecall).
+		_G.CLL_CachedMouse = function() return cachedMouse end
+		_G.CLL_VRS = VRS
+		-- expose refresh after namecall block defines the real one; stub until then
+		if type(_G.CLL_RefreshMetaHooks) ~= "function" then
+			_G.CLL_RefreshMetaHooks = function() end
+		end
 	end)
 	task.spawn(function()
 		while not ST.isUnloaded do
@@ -3897,7 +3930,7 @@ function setVREnabled(on, fromUser)
 		end
 		return
 	end
-	ST.VREnabled = on
+	ST.VREnabled = on; pcall(function() if CLL_RefreshMetaHooks then CLL_RefreshMetaHooks() end end)
 	
 	if VRToggleSetUI then pcall(VRToggleSetUI, on) end
 	if on then
@@ -3958,40 +3991,95 @@ function setVREnabled(on, fromUser)
 end
 
 
--- Dump-exact grab while VR is on (game:GetService path uses VRService.VREnabled):
---   Q / ButtonB  → Grabmove RIGHT_ARM
---   G / ButtonY  → Grabmove LEFT_ARM
--- Native client only fires these when VREnabled is true; we mirror so grab works
--- even if the engine VREnabled hook misses a LocalScript.
-UIS.InputBegan:Connect(function(input, gp)
-	if gp or ST.isUnloaded or ST.isBinding then return end
-	if not ST.VREnabled then return end
+-- old VR grab (12.36): Q/G picks the closest living player within 28 studs into hands
+UIS.InputBegan:Connect(function(input, _)
+	if ST.isUnloaded or ST.isBinding then return end
 	if UIS:GetFocusedTextBox() then return end
 	local code = input.KeyCode
-	local arm = nil
-	if code == Enum.KeyCode.Q or code == Enum.KeyCode.ButtonB then
-		arm = "RIGHT_ARM"
-	elseif code == Enum.KeyCode.G or code == Enum.KeyCode.ButtonY then
-		arm = "LEFT_ARM"
-	else
-		return
-	end
+	local isQ = (code == Enum.KeyCode.Q or code == Enum.KeyCode.ButtonB)
+	local isG = (code == Enum.KeyCode.G or code == Enum.KeyCode.ButtonY)
+	if not isQ and not isG then return end
+	if not ST.VREnabled then return end
+	if ST.VRCarryTest == false then return end
+	if os.clock() - (_G.CLL_GrabMirrorAt or 0) < 0.1 then return end
 	local char = LocalPlayer.Character
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	if not char or not hum or hum.Health <= 0 then return end
-	if hum.PlatformStand or hum.Sit then return end
-	if char:GetAttribute("Downed") or char:GetAttribute("Ragdoll") or char:GetAttribute("Stunned") then return end
+	if not char then return end
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	local root = char:FindFirstChild("HumanoidRootPart")
+	if not hum or not root or hum.Health <= 0 then return end
+	if char:GetAttribute("Downed") or char:GetAttribute("Ragdoll") then return end
+	local origin = root.Position
+	local victim, bestD = nil, 28
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= LocalPlayer and plr.Character then
+			local hrp = plr.Character:FindFirstChild("HumanoidRootPart") or plr.Character:FindFirstChild("Head")
+			local oh = plr.Character:FindFirstChildOfClass("Humanoid")
+			if hrp and oh and oh.Health > 0 then
+				local d = (hrp.Position - origin).Magnitude
+				if d <= bestD then
+					bestD, victim = d, plr.Character
+				end
+			end
+		end
+	end
+	if not victim then return end
+	_G.CLL_GrabMirrorAt = os.clock()
+	pcall(function()
+		char:SetAttribute("GloryKillCooldown", nil)
+		char:SetAttribute("Stunned", nil)
+		char:SetAttribute("Dropkick", nil)
+		hum:SetAttribute("Stunned", nil)
+	end)
 	if not SwingRemote or not SwingRemote.Parent then
 		pcall(function()
 			local r = ReplicatedStorage:FindFirstChild("Remotes")
-			SwingRemote = r and r:FindFirstChild("Swing")
+			SwingRemote = r and (r:FindFirstChild("Swing") or r:FindFirstChild("swing"))
 		end)
 	end
 	if not SwingRemote then return end
-	-- one arm only — firing both cancels native grab
-	pcall(function()
-		SwingRemote:FireServer("Grabmove", arm)
-	end)
+	local vRoot = victim:FindFirstChild("HumanoidRootPart") or victim:FindFirstChild("Head")
+	local vHead = victim:FindFirstChild("Head") or vRoot
+	if vHead then
+		pcall(function()
+			if vRoot then
+				root.CFrame = CFrame.new(vRoot.Position + Vector3.new(0, 1.2, 0), vRoot.Position)
+				root.AssemblyLinearVelocity = Vector3.zero
+			end
+			local hp = vHead.Position
+			local right = CFrame.new(hp + Vector3.new(0.5, 0.05, 0.1))
+			local left = CFrame.new(hp + Vector3.new(-0.5, 0.05, 0.1))
+			char:SetAttribute("DID_VR", true)
+			char:SetAttribute("VR", true)
+			char:SetAttribute("VR_RIGHT_ARM_CFRAME", right)
+			char:SetAttribute("VR_LEFT_ARM_CFRAME", left)
+			local ra, la = char:FindFirstChild("Right Arm"), char:FindFirstChild("Left Arm")
+			if ra and ra:IsA("BasePart") then ra.Anchored = true; ra.CFrame = right end
+			if la and la:IsA("BasePart") then la.Anchored = true; la.CFrame = left end
+		end)
+		local arm = isQ and "RIGHT_ARM" or "LEFT_ARM"
+		local function grabFire(a, b, c)
+			pcall(function()
+				if c ~= nil then
+					SwingRemote:FireServer(a, b, c)
+				elseif b ~= nil then
+					SwingRemote:FireServer(a, b)
+				else
+					SwingRemote:FireServer(a)
+				end
+			end)
+		end
+		grabFire("Grabmove", arm, victim)
+		pcall(function()
+			local pg = LocalPlayer:FindFirstChild("PlayerGui")
+			local h = pg and pg:FindFirstChild("Helper")
+			if h and h.Fire then
+				h:Fire("Grab", victim)
+				h:Fire("Grabmove", arm, victim)
+			end
+		end)
+		pcall(function() HelperFire("Grab", victim) end)
+		pcall(function() HelperFire("Grabmove", arm, victim) end)
+	end
 end)
 
 local VRSwingSide = 1
@@ -4400,7 +4488,12 @@ RunService.RenderStepped:Connect(function()
 		return
 	end
 	local origin = fp.WorldPosition
-	local mouse = LocalPlayer:GetMouse()
+	local mouse = _G.CLL_Mouse
+	if not mouse then
+		realDot.Visible = false
+		realRing.Visible = false
+		return
+	end
 	local hitPos = mouse.Hit.Position
 	local dir = (hitPos - origin)
 	if dir.Magnitude < 0.05 then
@@ -4550,6 +4643,8 @@ function GetClosestAimPartInFOV()
 
 	local function considerChar(char)
 		if not char or not char.Parent then return end
+		if isLocalInvisGhost(char) then return end
+		if char == LocalPlayer.Character then return end
 		local hum = char:FindFirstChildOfClass("Humanoid")
 		if not hum or hum.Health <= 0 then return end
 		-- local player must hold a gun (silentAimLocalGun); targets do not need a gun
@@ -4671,6 +4766,47 @@ end
 -- ==================== KILL HIGHLIGHT ====================
 local KillHL_Tracked = {} -- [Model] = { t = clock, pos = Vector3 }
 local KillHL_LastPos = {} -- [Model] = Vector3
+-- concurrent kill FX cap (max 3 targets at once) — drops oldest if full
+local KillHL_Active = {} -- [Model] = releaseClock
+local KillHL_MaxActive = 3
+local function KillHL_PruneActive()
+	local now = os.clock()
+	for m, untilT in pairs(KillHL_Active) do
+		if type(untilT) ~= "number" or now >= untilT or not m or m.Parent == nil then
+			KillHL_Active[m] = nil
+		end
+	end
+end
+local function KillHL_TryAcquire(char)
+	KillHL_PruneActive()
+	if KillHL_Active[char] then return true end
+	local n = 0
+	for _ in pairs(KillHL_Active) do n += 1 end
+	if n < KillHL_MaxActive then
+		return true
+	end
+	-- free oldest slot
+	local oldest, oldestT = nil, math.huge
+	for m, untilT in pairs(KillHL_Active) do
+		if type(untilT) == "number" and untilT < oldestT then
+			oldest, oldestT = m, untilT
+		end
+	end
+	if oldest then
+		KillHL_Active[oldest] = nil
+		return true
+	end
+	return false
+end
+local function KillHL_ReleaseLater(char, life)
+	local hold = math.clamp(tonumber(life) or 1.2, 0.3, 4)
+	KillHL_Active[char] = os.clock() + hold
+	task.delay(hold + 0.05, function()
+		if KillHL_Active[char] and os.clock() >= (KillHL_Active[char] or 0) then
+			KillHL_Active[char] = nil
+		end
+	end)
+end
 -- Only living (Humanoid + body) — never props / walls / map models
 local function resolveLivingModel(inst)
 	if not inst or typeof(inst) ~= "Instance" then return nil end
@@ -4708,6 +4844,9 @@ markKillCandidate = function(char)
 	local model, hum = resolveLivingModel(char)
 	if not model then return end
 	if not hum then hum = model:FindFirstChildOfClass("Humanoid") end
+	-- corpse / already dead: never spawn kill FX from a hit packet
+	if hum and hum.Health <= 0 then return end
+	if model:GetAttribute("CLL_HL_Done") then return end
 	local pos = nil
 	pcall(function()
 		local h = model:FindFirstChild("Head") or model:FindFirstChild("HumanoidRootPart")
@@ -4715,35 +4854,136 @@ markKillCandidate = function(char)
 		pos = (h and h.Position) or model:GetPivot().Position
 	end)
 	if pos then KillHL_LastPos[model] = pos end
-	if hum and hum.Health <= 0 then
-		if not model:GetAttribute("CLL_HL_Done") then
-			task.defer(function()
-				if playKillHighlight then playKillHighlight(model, pos) end
-			end)
-		end
-		return
-	end
+	-- track living hit only; death FX comes from Died / HealthChanged / poll
 	KillHL_Tracked[model] = { t = os.clock(), pos = pos }
 end
 
--- Fallback: if game Hit payload is weird, still SFX when HP drops shortly after our shot
+-- Floating damage numbers (world BillboardGui, bounce + fade)
+local _dmgNumGui = nil
+local function ensureDmgGui()
+	if _dmgNumGui and _dmgNumGui.Parent then return _dmgNumGui end
+	local g = Instance.new("ScreenGui")
+	g.Name = "CLL_DamageNumbers"
+	g.ResetOnSpawn = false
+	g.IgnoreGuiInset = true
+	g.DisplayOrder = 80
+	pcall(function()
+		g.Parent = (gethui and gethui()) or game:GetService("CoreGui") or LocalPlayer:FindFirstChild("PlayerGui")
+	end)
+	_dmgNumGui = g
+	return g
+end
+
+function spawnDamageNumber(worldPos, amount, isHead)
+	if not ST.DamageNumbersEnabled then return end
+	if type(amount) ~= "number" or amount <= 0 then return end
+	amount = math.floor(amount + 0.5)
+	pcall(function()
+		local cam = workspace.CurrentCamera
+		if not cam or typeof(worldPos) ~= "Vector3" then return end
+		local maxD = tonumber(ST.DamageNumbersMaxDist) or 450
+		if (cam.CFrame.Position - worldPos).Magnitude > maxD then return end
+		local scale = math.clamp(tonumber(ST.DamageNumbersScale) or 1, 0.5, 2.5)
+		local life = math.clamp(tonumber(ST.DamageNumbersDuration) or 0.95, 0.3, 2.5)
+		local bounce = math.clamp(tonumber(ST.DamageNumbersBounce) or 1.15, 0.5, 2.5)
+		local col = isHead and (ST.DamageNumbersHeadColor or Color3.fromRGB(255, 210, 70))
+			or (ST.DamageNumbersColor or Color3.fromRGB(255, 95, 110))
+		local part = Instance.new("Part")
+		part.Name = "CLL_DmgAnchor"
+		part.Anchored = true
+		part.CanCollide = false
+		part.CanQuery = false
+		part.CanTouch = false
+		part.Transparency = 1
+		part.Size = Vector3.new(0.1, 0.1, 0.1)
+		part.CFrame = CFrame.new(worldPos + Vector3.new((math.random() - 0.5) * 0.6, 0.2, (math.random() - 0.5) * 0.6))
+		part.Parent = workspace
+		local bb = Instance.new("BillboardGui")
+		bb.Name = "CLL_DmgNum"
+		bb.AlwaysOnTop = true
+		bb.Size = UDim2.fromOffset(math.floor(90 * scale), math.floor(42 * scale))
+		bb.StudsOffset = Vector3.new(0, 0, 0)
+		bb.Adornee = part
+		bb.Parent = part
+		local lbl = Instance.new("TextLabel")
+		lbl.BackgroundTransparency = 1
+		lbl.Size = UDim2.fromScale(1, 1)
+		lbl.Font = Enum.Font.GothamBlack
+		lbl.TextSize = math.floor(22 * scale)
+		lbl.TextColor3 = col
+		lbl.TextStrokeTransparency = ST.DamageNumbersOutline ~= false and 0.35 or 1
+		lbl.TextStrokeColor3 = Color3.new(0, 0, 0)
+		lbl.Text = tostring(amount)
+		lbl.Parent = bb
+		local t0 = os.clock()
+		local startY = 0.15
+		local peak = 1.1 * bounce
+		task.spawn(function()
+			while part.Parent and os.clock() - t0 < life do
+				local a = (os.clock() - t0) / life
+				-- bounce ease: rise fast, settle, fade
+				local y
+				if a < 0.22 then
+					local u = a / 0.22
+					y = startY + peak * (u * u * (3 - 2 * u))
+				else
+					local u = (a - 0.22) / 0.78
+					y = startY + peak + u * 1.35
+				end
+				bb.StudsOffset = Vector3.new((math.random() - 0.5) * 0.02, y, 0)
+				lbl.TextTransparency = math.clamp((a - 0.45) / 0.55, 0, 1)
+				lbl.TextStrokeTransparency = ST.DamageNumbersOutline ~= false
+					and (0.35 + 0.65 * math.clamp((a - 0.45) / 0.55, 0, 1)) or 1
+				local s = scale * (1.12 - a * 0.25)
+				lbl.TextSize = math.floor(22 * s)
+				task.wait()
+			end
+			pcall(function() part:Destroy() end)
+		end)
+	end)
+end
+_G.CLL_SpawnDamageNumber = spawnDamageNumber
+
+-- SFX + bounce damage numbers when HP drops after our shot / melee
 task.spawn(function()
 	local tracked = {}
 	local function watch(hum, model)
 		if not hum or tracked[hum] then return end
 		tracked[hum] = true
 		local last = hum.Health
-		hum.HealthChanged:Connect(function(hp)
-			if not ST.HitSoundEnabled then last = hp; return end
-			if hp < last and (os.clock() - (lastLocalShotAt or 0)) < 0.45 then
-				local now = os.clock()
-				if not ST._lastHitSnd or (now - ST._lastHitSnd) > 0.05 then
+		local function onDrop(hp)
+			local drop = last - hp
+			last = hp
+			if drop <= 0.4 then return end
+			local now = os.clock()
+			-- hit sound only: soft throttle (not tied to damage numbers)
+			if ST.HitSoundEnabled then
+				local recentHit = (now - (lastLocalShotAt or 0)) < 2.5
+					or (now - (lastMeleeAt or 0)) < 2.5
+					or ST.isMultiSuk == true
+				if recentHit and (not ST._lastHitSnd or (now - ST._lastHitSnd) > 0.05) then
 					ST._lastHitSnd = now
 					pcall(playCustomHitSound)
 				end
 			end
-			last = hp
-		end)
+			-- damage numbers: no personal CD — show immediately on any HP drop
+			if not ST.DamageNumbersEnabled then return end
+			local pos = nil
+			local isHead = false
+			pcall(function()
+				local head = model and model:FindFirstChild("Head")
+				local root = model and (model:FindFirstChild("HumanoidRootPart") or model:FindFirstChild("Torso") or model:FindFirstChild("UpperTorso"))
+				pos = (head and head.Position) or (root and root.Position)
+				if head and typeof(_G.CLL_AimPart) == "Instance" and _G.CLL_AimPart == head then
+					isHead = true
+				end
+				if drop >= 40 then isHead = true end
+			end)
+			if pos then
+				pcall(spawnDamageNumber, pos, drop, isHead)
+			end
+		end
+		hum.HealthChanged:Connect(onDrop)
 	end
 	local function scan()
 		for _, plr in ipairs(Players:GetPlayers()) do
@@ -4752,17 +4992,36 @@ task.spawn(function()
 				if h then watch(h, plr.Character) end
 			end
 		end
+		local folder = workspace:FindFirstChild("Humans")
+		if folder then
+			for _, m in ipairs(folder:GetChildren()) do
+				if m:IsA("Model") then
+					local h = m:FindFirstChildOfClass("Humanoid")
+					if h then watch(h, m) end
+				end
+			end
+		end
 	end
-	Players.PlayerAdded:Connect(function(plr)
+	local function hookPlr(plr)
+		if plr == LocalPlayer then return end
 		plr.CharacterAdded:Connect(function(ch)
-			task.wait(0.3)
-			local h = ch:FindFirstChildOfClass("Humanoid")
-			if h then watch(h, ch) end
+			task.defer(function()
+				local h = ch:FindFirstChildOfClass("Humanoid") or ch:WaitForChild("Humanoid", 3)
+				if h then watch(h, ch) end
+			end)
 		end)
-	end)
+		if plr.Character then
+			local h = plr.Character:FindFirstChildOfClass("Humanoid")
+			if h then watch(h, plr.Character) end
+		end
+	end
+	for _, plr in ipairs(Players:GetPlayers()) do
+		pcall(hookPlr, plr)
+	end
+	Players.PlayerAdded:Connect(function(plr) pcall(hookPlr, plr) end)
 	while not ST.isUnloaded do
 		pcall(scan)
-		task.wait(2)
+		task.wait(1.5)
 	end
 end)
 
@@ -4798,6 +5057,15 @@ playKillHighlight = function(char, forcedPos)
 			return
 		end
 	end
+	-- never FX a still-living target (hit ≠ death)
+	local stillAlive = false
+	pcall(function()
+		local h = char:FindFirstChildOfClass("Humanoid")
+		if h and h.Health > 0 and char.Parent then stillAlive = true end
+	end)
+	if stillAlive then return end
+	if not KillHL_TryAcquire(char) then return end
+	-- NOTE: do not early-return on CLL_HL_Done here (old stable path).
 	pcall(function()
 		char:SetAttribute("CLL_HL_Done", true)
 		local style = tostring(ST.KillEffectStyle or "All")
@@ -4805,17 +5073,18 @@ playKillHighlight = function(char, forcedPos)
 			if ST[name] ~= nil then return ST[name] == true end
 			return style == "All" or style == styleName
 		end
+		-- opt-in only: ST toggles decide; style preset is a convenience, not a forced dump
 		local wantHL = flag("KillFxHighlight", "Highlight")
-		local wantPillar = flag("KillFxPillar", "SkyPillar") or (ST.KillBeamEnabled and style == "All")
-		local wantBurst = flag("KillFxBurst", "Burst")
-		local wantShock = flag("KillFxShock", "Shockwave")
+		local wantPillar = (ST.KillFxPillar == true) or (ST.KillBeamEnabled == true)
+		local wantBurst = ST.KillFxBurst == true
+		local wantShock = ST.KillFxShock == true
 		local wantShards = ST.KillFxShards == true
 		local wantHalo = ST.KillFxHalo == true
 		local wantFlash = ST.KillFxFlash == true
-		if style == "Highlight" then wantHL, wantPillar, wantBurst, wantShock = true, false, false, false end
-		if style == "SkyPillar" then wantHL, wantPillar, wantBurst, wantShock = false, true, false, false end
-		if style == "Burst" then wantHL, wantPillar, wantBurst, wantShock = true, false, true, false end
-		if style == "Shockwave" then wantHL, wantPillar, wantBurst, wantShock = true, false, false, true end
+		-- if user left style on Highlight and never touched extras, keep HL only
+		if style == "Highlight" and ST.KillFxPillar ~= true and ST.KillBeamEnabled ~= true then
+			wantPillar = false
+		end
 
 		local oldHl = char:FindFirstChild("CLL_KillHL")
 		if oldHl then oldHl:Destroy() end
@@ -4833,6 +5102,7 @@ playKillHighlight = function(char, forcedPos)
 		local colLo = Color3.new(col.R * 0.45, col.G * 0.45, col.B * 0.55)
 		local hold = math.clamp(ST.KillHighlightDuration or 0.55, 0.05, 5)
 		local fade = math.clamp(ST.KillHighlightFade or 0.65, 0.05, 5)
+		KillHL_ReleaseLater(char, hold + fade + 0.4)
 		local life = hold + fade
 		local glow = math.clamp(tonumber(ST.KillFxGlow) or 4, 0, 12)
 		local sc = math.clamp(tonumber(ST.KillFxScale) or 1, 0.4, 1.8)
@@ -5283,8 +5553,10 @@ end
 
 
 onVictimDied = function(char)
+	-- stable path from v12.36–12.54: flag + immediate play (no Done gate inside play)
 	if not char or char == LocalPlayer.Character then return end
 	if char:GetAttribute("CLL_HL_Done") then return end
+	KillHL_Tracked[char] = nil
 	local hum = char:FindFirstChildOfClass("Humanoid")
 	if hum and hum.Health > 0 then return end
 	local pos = KillHL_LastPos[char]
@@ -5294,16 +5566,12 @@ onVictimDied = function(char)
 		if h then pos = h.Position end
 	end)
 	char:SetAttribute("CLL_HL_Done", true)
-	-- defer one frame: model may still exist for Highlight; world FX use pos either way
-	task.defer(function()
-		pcall(playKillHighlight, char, pos)
-	end)
-	-- one deferred retry only if FX root never appeared (no flag clear spam)
-	task.delay(0.1, function()
+	pcall(playKillHighlight, char, pos)
+	-- light retry if world FX root missing (new multi-FX path only)
+	task.delay(0.12, function()
 		if char:GetAttribute("CLL_HL_Retry") then return end
 		local tag = tostring(char.Name or "x"):gsub("%W", "_")
-		local root = workspace:FindFirstChild("CLL_KillFX_" .. tag)
-		if root then return end
+		if workspace:FindFirstChild("CLL_KillFX_" .. tag) or char:FindFirstChild("CLL_KillHL") then return end
 		char:SetAttribute("CLL_HL_Retry", true)
 		pcall(playKillHighlight, char, pos or KillHL_LastPos[char])
 	end)
@@ -5421,261 +5689,421 @@ end
 -- wallbang target: closest living head along look / silent aim, ignore walls
 
 
-local oldNamecall
-local function namecallBody(self, ...)
-	-- capture method BEFORE any other call. Raycast/Instance inside this hook
-	-- replaces the namecall method, so FireServer never reaches the server.
-	local method = getnamecallmethod()
-	-- capture varargs ONCE — never use ... inside nested non-vararg functions
-	local args = { ... }
-	-- mutations are in-place on args tables; outer hook forwards original ...
-	-- block → swallow call; custom → return values without oldNamecall
-	local function pass()
-		return
-	end
-	local function block()
-		rawset(_G, "CLL_NC_BLOCK", true)
-		return
-	end
-	local function customReturn(...)
-		rawset(_G, "CLL_NC_CUSTOM", { n = select("#", ...), ... })
-		return
-	end
-	if type(checkcaller) == "function" then
-		local okc, mine = pcall(checkcaller)
-		if okc and mine then
-			local a2 = args[2]
-			if method == "FireServer" then
-				local a2l = type(a2) == "string" and string.lower(a2) or ""
-				if ST.HitSoundEnabled and (a2 == "Hit" or a2l == "hit") then
-					local now = os.clock()
-					if not ST._lastHitSnd or (now - ST._lastHitSnd) > 0.04 then
-						ST._lastHitSnd = now
-						pcall(playCustomHitSound)
-					end
-				end
-			end
-			return pass()
-		end
-	end
+-- ========== remote hooks (NOT global __namecall) ==========
+-- FastCast.SimulateCast (ActiveCast:198 <-> :610) is a deep recursion of Raycast.
+-- A global __namecall adds one C frame on every Raycast → "C stack overflow".
+-- hookfunction(RemoteEvent.FireServer) only sees Fire/Swing/Fx, not casts.
+local cleanNc, cleanIdx
+local oldNamecall, oldIdx
+local ncInstalled, idxInstalled = false, false
 
-	-- Real tracers: some guns ray from camera ScreenPointToRay instead of Mouse.Hit
-	if ST.SilentAimEnabled and typeof(_G.CLL_AimPos) == "Vector3" then
-		if method == "ScreenPointToRay" or method == "ViewportPointToRay" then
-			local cam = workspace.CurrentCamera
-			if self == cam then
-				local origin = cam.CFrame.Position
-				local dir = _G.CLL_AimPos - origin
-				if dir.Magnitude < 0.05 then dir = cam.CFrame.LookVector else dir = dir.Unit end
-				return customReturn(Ray.new(origin, dir * 10000))
+pcall(function()
+	local mt = getrawmetatable(game)
+	if mt and type(clonefunction) == "function" then
+		cleanNc = clonefunction(mt.__namecall)
+		cleanIdx = clonefunction(mt.__index)
+	end
+end)
+
+local function needNamecallHook()
+	-- AntiFlash / AntiCamShake: RenderStepped only. Namecall only for aim/spread/recoil-fx/hitsound.
+	return ST.SilentAimEnabled or ST.NoSpreadEnabled
+		or ST.NoRecoilEnabled
+		or ST.HitSoundEnabled
+		or ST.ShotgunDumpEnabled
+end
+
+local function needIndexHook()
+	-- Do NOT wrap global __index for silent. FastCast.SimulateCast reads
+	-- properties inside a deep recursion; one extra C frame per read overflows
+	-- (ActiveCast:198). Aim is rewritten on the Fire packet instead.
+	return ST.VREnabled
+end
+
+local function isShotgunTool(tool)
+	if typeof(tool) ~= "Instance" or not tool:IsA("Tool") then return false end
+	local n = string.lower(tool.Name)
+	return n:find("spas", 1, true) ~= nil
+		or n:find("remington", 1, true) ~= nil
+		or n:find("shotgun", 1, true) ~= nil
+end
+
+-- Only shotguns. Direction = muzzle → Mouse.Hit (engine cursor), not a parallel camera ray.
+_G.CLL_ShotgunCursorDir = function(origin)
+	if typeof(origin) ~= "Vector3" then return nil end
+	local ok, dir = pcall(function()
+		local mouse = LocalPlayer:GetMouse()
+		local hitPos = mouse and mouse.Hit and mouse.Hit.Position
+		if typeof(hitPos) ~= "Vector3" then return nil end
+		local cam = workspace.CurrentCamera
+		if cam and (hitPos - cam.CFrame.Position).Magnitude < 8 then
+			hitPos = cam.CFrame.Position + cam.CFrame.LookVector * 500
+		end
+		local d = hitPos - origin
+		if d.Magnitude < 0.05 then return nil end
+		return d.Unit
+	end)
+	if ok and typeof(dir) == "Vector3" then return dir end
+	return nil
+end
+
+local function nospreadShotgunNow()
+	local char = LocalPlayer.Character
+	local tool = char and char:FindFirstChildOfClass("Tool")
+	return tool and isShotgunTool(tool) or false
+end
+
+local fsHooked = false
+local fsOld = nil
+
+local function installNamecallHook()
+	if fsHooked then return end
+	if type(hookfunction) ~= "function" then
+		-- never fall back to hookmetamethod(game, "__namecall"):
+		-- that wraps Raycast inside FastCast.SimulateCast → C stack overflow
+		warn("[CLL] hookfunction missing — silent/nospread/norecoil stay off the global namecall")
+		return
+	end
+	local sample = FireRemote
+	if not sample then
+		pcall(function()
+			local r = ReplicatedStorage:FindFirstChild("Remotes")
+			sample = r and r:FindFirstChild("Fire")
+			if sample then FireRemote = sample end
+		end)
+	end
+	if not sample or typeof(sample.FireServer) ~= "function" then return end
+
+	local old
+	local busy = false
+
+old = hookfunction(sample.FireServer, function(self, ...)
+		if busy then
+			return old(self, ...)
+		end
+		local sn = self and self.Name
+		local relevant = (self == FireRemote) or (self == SwingRemote) or (self == FxRemote)
+			or (sn == "Fire") or (sn == "Swing") or (sn == "Fx")
+		if not relevant then
+			return old(self, ...)
+		end
+		if type(checkcaller) == "function" then
+			local okc, mine = pcall(checkcaller)
+			if okc and mine then
+				return old(self, ...)
 			end
 		end
-	end
+		busy = true
+		local args = { ... }
 
-	-- Helper BindableEvent:Fire("Fx", ...)
-	if method == "Fire" then
+		if self == FxRemote and typeof(args[1]) == "string" and shouldBlockFx(args[1]) then
+			busy = false
+			return
+		end
 		if args[1] == "Fx" and shouldBlockFx(args[2]) then
-			block(); return
+			busy = false
+			return
 		end
-		-- kill / death sound swap via Helper if game routes there
-		if args[1] == "Fx" then
-			local n = tostring(args[2] or ""):lower()
-			if n == "kill" or n == "death" or n == "headshot" or n:find("eliminat") or n:find("playerkill") then
-				if ST.CustomKillSoundEnabled and CustomKillSoundId ~= "" then
-					CLL_PendingKillSound = true
-				end
-				pcall(function()
-					for i = 3, math.min(#args, 6) do
-						local a = args[i]
-						if typeof(a) == "Instance" then
-							local model = a:IsA("Model") and a or a:FindFirstAncestorOfClass("Model")
-							if model then CLL_PendingKillChar = model end
-						end
-					end
-				end)
-			end
-		end
-	end
 
-	if method == "FireServer" then
-		-- block shake/flash on remotes
-		-- only block Fx remote payloads, NEVER tool Fire/Hit/Reload strings
-		if (self == FxRemote or tostring(self and self.Name) == "Fx") and typeof(args[1]) == "string" and shouldBlockFx(args[1]) then
-			block(); return
-		end
-		if args[1] == "Fx" and shouldBlockFx(args[2]) then
-			block(); return
-		end
-		-- do NOT shouldBlockFx(args[2]) on gun remotes — broke damage when args[2]=="Hit"/"Fire" matched loosely
-
-		-- Silent aim / fire path: match FireRemote OR any FireServer(tool, "Fire", payload)
-		-- Any tool gun Fire: (tool, "Fire", payload) on Fire remote or similar
-		local isGunFire = (args[2] == "Fire" and typeof(args[3]) == "table")
-			and (self == FireRemote or tostring(self and self.Name) == "Fire"
-				or (typeof(args[1]) == "Instance" and args[1]:IsA("Tool")))
+		local isGunFire = (args[2] == "Fire" and typeof(args[3]) == "table") and (self == FireRemote or sn == "Fire" or _G.CLL_HasFirearm)
 		if isGunFire then
 			local payload = args[3]
+			if ST.SilentAimEnabled and typeof(_G.CLL_AimPos) == "Vector3" and _G.CLL_HasFirearm then
+				local origin = payload.origin
+				if typeof(origin) ~= "Vector3" then origin = _G.CLL_Muzzle or _G.CLL_CamPos end
+				if typeof(origin) == "Vector3" then
+					local d = _G.CLL_AimPos - origin
+					if d.Magnitude > 0.01 then
+						payload.direction = d.Unit
+						payload.Direction = d.Unit
+					end
+				end
+			end
+			-- NoSpread: shotguns only. All pellets → Mouse.Hit from muzzle. Other guns untouched.
+			if ST.NoSpreadEnabled and typeof(payload.direction) == "Vector3" and payload.direction.Magnitude > 1e-4 then
+				local toolArg = args[1]
+				local shotgun = (typeof(toolArg) == "Instance" and isShotgunTool(toolArg)) or nospreadShotgunNow()
+				if shotgun then
+					local origin = payload.origin
+					if typeof(origin) ~= "Vector3" then origin = _G.CLL_Muzzle end
+					local dir = _G.CLL_ShotgunCursorDir and _G.CLL_ShotgunCursorDir(origin)
+					if not dir and ST.SilentAimEnabled and typeof(_G.CLL_AimPos) == "Vector3" and typeof(origin) == "Vector3" then
+						local d = _G.CLL_AimPos - origin
+						if d.Magnitude > 0.05 then dir = d.Unit end
+					end
+					if dir then
+						payload.direction = dir
+						payload.Direction = dir
+						_G.CLL_NoSpreadDir = dir
+						_G.CLL_NoSpreadUntil = os.clock() + 0.2
+					end
+				end
+			end
 			local origin = payload.origin
-			if typeof(origin) ~= "Vector3" then
-				-- some guns put origin elsewhere
-				pcall(function()
-					if typeof(payload.Origin) == "Vector3" then origin = payload.Origin end
-				end)
-			end
-			if ST.SilentAimEnabled and typeof(origin) == "Vector3" and _G.CLL_AimPos and typeof(_G.CLL_AimPos) == "Vector3" then
-				local d = _G.CLL_AimPos - origin
-				if d.Magnitude > 0.01 then
-					payload.direction = d.Unit
-					payload.Direction = d.Unit
-				end
-			end
-			-- classic NoSpread (v12.71): normalize THIS shot dir and lock pellets to it — never camera center
-			if ST.NoSpreadEnabled then
-				local dir = payload.direction or payload.Direction or payload.dir
-				if typeof(dir) == "Vector3" and dir.Magnitude > 1e-4 then
-					local unit = dir.Unit
-					payload.direction = unit
-					payload.Direction = unit
-					payload.dir = unit
-					_G.CLL_NoSpreadDir = unit
-					_G.CLL_NoSpreadUntil = os.clock() + 0.2
-				end
-			end
 			if typeof(origin) == "Vector3" then
-				pcall(markLocalShot, origin)
+				_G.CLL_PendingLocalShotOrigin = origin
 			end
-			return pass()
+			-- one click dumps the whole tube: extra shells go out via the raw FireServer
+			-- (not back through this hook, and not during FastCast recursion)
+			if ST.ShotgunDumpEnabled and typeof(args[1]) == "Instance" and isShotgunTool(args[1]) then
+				local now = os.clock()
+				if now >= (ST._dumpTubeAt or 0) then
+					local cur, maxA = ReadAmmo(args[1])
+					cur = math.floor(tonumber(cur) or 0)
+					maxA = math.clamp(math.floor(tonumber(maxA) or 8), 1, 12)
+					local extra = math.clamp(cur - 1, 0, maxA - 1)
+					if extra > 0 then
+						ST._dumpTubeAt = now + 0.2
+						ST._dumpTubeN = extra
+						ST._dumpTubeSelf = self
+						ST._dumpTubeTool = args[1]
+						ST._dumpTubePayload = payload
+					end
+				end
+			end
 		end
-		-- Silent / wallbang: rewrite Hit onto aimed part (otherwise ray hits the wall)
-		if args[2] == "Hit" and ST.SilentAimEnabled and silentAimLocalGun() then
-			local part = _G.CLL_AimPart
-			if typeof(part) == "Instance" and part.Parent then
+
+		if args[2] == "Hit" then
+			if ST.SilentAimEnabled and _G.CLL_HasFirearm and typeof(_G.CLL_AimPart) == "Instance" then
 				local hitArg = args[3]
-				if typeof(hitArg) == "table" then
+				local part = _G.CLL_AimPart
+				if typeof(hitArg) == "table" and part.Parent then
 					hitArg.hit = part
 					hitArg.position = part.Position
 					hitArg.Position = part.Position
-					pcall(function()
-						local origin = nil
-						if typeof(args[1]) == "Instance" and args[1]:IsA("Tool") then
-							local fp = args[1]:FindFirstChild("Firepoint", true)
-							if fp then origin = fp.WorldPosition end
-						end
-						local dir = (_G.CLL_AimPos and origin) and (_G.CLL_AimPos - origin) or Vector3.new(0, 0, -1)
-						if dir.Magnitude > 0.01 then dir = dir.Unit else dir = Vector3.new(0, 0, -1) end
-						hitArg.normal = -dir
-						hitArg.velocity = dir * 2000
-						hitArg.bullet_cframe = CFrame.lookAt(part.Position - dir * 0.15, part.Position)
-					end)
 				elseif typeof(hitArg) == "Instance" then
 					args[3] = part
 				end
-			elseif ST.SilentAimWallbang and _G.CLL_AimPos and typeof(_G.CLL_AimPos) == "Vector3" then
-				-- no part cached but wallbang: still push position if table
-				local hitArg = args[3]
-				if typeof(hitArg) == "table" then
-					hitArg.position = _G.CLL_AimPos
-					hitArg.Position = _G.CLL_AimPos
-				end
+			end
+			local q = _G.CLL_HitQueue
+			if type(q) ~= "table" then q = {}; _G.CLL_HitQueue = q end
+			q[#q + 1] = args[3]
+			while #q > 24 do table.remove(q, 1) end
+			if ST.HitSoundEnabled then
+				CLL_PendingHitSound = true
 			end
 		end
-		-- track Hit packets for kill highlight + hit sounds (does not modify packet)
-		if args[2] == "Hit" then
-			pcall(function()
-				local hitArg = args[3]
-				local model = nil
-				if typeof(hitArg) == "table" and typeof(hitArg.hit) == "Instance" then
-					model = hitArg.hit:FindFirstAncestorOfClass("Model") or hitArg.hit.Parent
-				elseif typeof(hitArg) == "Instance" then
-					model = hitArg:IsA("Model") and hitArg or hitArg:FindFirstAncestorOfClass("Model")
-				end
-				if model then
-					markKillCandidate(model)
-				end
-				-- hit sound even if model parse fails / our own checkcaller fire
-				if ST.HitSoundEnabled then
-					local now = os.clock()
-					if not ST._lastHitSnd or (now - ST._lastHitSnd) > 0.04 then
-						ST._lastHitSnd = now
-						playCustomHitSound()
-					end
-				end
-			end)
-		end
-	end
 
-	-- NoSpread: pin every Helper "Fire Bullet" pellet to the locked dir (no mouse rewrite)
-	-- classic: later pellets follow first locked dir (from real shot, not screen center)
-	if method == "Fire" and ST.NoSpreadEnabled then
-		pcall(function()
-			if args[1] == "Fx" and tostring(args[2]) == "Fire Bullet" then
-				local payload = args[4]
-				if typeof(payload) == "table" and typeof(payload.direction) == "Vector3" then
-					local locked = nil
-					if typeof(_G.CLL_NoSpreadDir) == "Vector3" and type(_G.CLL_NoSpreadUntil) == "number" and os.clock() <= _G.CLL_NoSpreadUntil then
-						locked = _G.CLL_NoSpreadDir
-					end
-					if locked then
-						payload.direction = locked
-						payload.Direction = locked
-					else
-						if payload.direction.Magnitude > 1e-4 then
-							_G.CLL_NoSpreadDir = payload.direction.Unit
-							_G.CLL_NoSpreadUntil = os.clock() + 0.2
-							payload.direction = _G.CLL_NoSpreadDir
-							payload.Direction = _G.CLL_NoSpreadDir
-						end
-					end
-				end
-			end
-		end)
-	end
-
-	-- melee / VR swing Hit → kill highlight
-	if method == "FireServer" and (self == SwingRemote or tostring(self and self.Name) == "Swing") then
-		pcall(function()
+		if self == SwingRemote or sn == "Swing" then
 			local a1, a2, a3 = args[1], args[2], args[3]
 			local part
 			if a2 == "Hit" and typeof(a3) == "Instance" then part = a3
 			elseif a1 == "Hit" and typeof(a2) == "Instance" then part = a2
-			elseif typeof(a2) == "string" and tostring(a2):find("Hit") and typeof(a3) == "Instance" then part = a3
 			end
 			if part then
-				local model = part:IsA("Model") and part or part:FindFirstAncestorOfClass("Model")
-				if model and model:FindFirstChildOfClass("Humanoid") then
-					if markKillCandidate then markKillCandidate(model) end
-					lastMeleeAt = os.clock()
-				end
+				local q = _G.CLL_MeleeQueue
+				if type(q) ~= "table" then q = {}; _G.CLL_MeleeQueue = q end
+				q[#q + 1] = part
+				while #q > 24 do table.remove(q, 1) end
 			end
-		end)
-	end
-	return pass()
+		end
+
+		local r1, r2, r3, r4, r5, r6, r7, r8 = old(self, table.unpack(args))
+		local extraN = ST._dumpTubeN or 0
+		local dumpTool, dumpPayload, dumpSelf
+		if extraN > 0 and ST._dumpTubeSelf == self then
+			ST._dumpTubeN = 0
+			dumpTool = ST._dumpTubeTool
+			dumpPayload = ST._dumpTubePayload
+			dumpSelf = self
+			ST._dumpTubeTool = nil
+			ST._dumpTubePayload = nil
+		end
+		busy = false
+		if extraN > 0 and dumpSelf and typeof(dumpPayload) == "table" and typeof(dumpTool) == "Instance" then
+			local raw = old
+			task.defer(function()
+				-- keep NoSpread: all dumped shells use locked dir if any
+				if ST.NoSpreadEnabled and typeof(_G.CLL_NoSpreadDir) == "Vector3" then
+					dumpPayload.direction = _G.CLL_NoSpreadDir
+					dumpPayload.Direction = _G.CLL_NoSpreadDir
+				elseif typeof(dumpPayload.direction) == "Vector3" and dumpPayload.direction.Magnitude > 1e-4 then
+					local u = dumpPayload.direction.Unit
+					dumpPayload.direction = u
+					dumpPayload.Direction = u
+				end
+				local dir = dumpPayload.direction
+				local origin = dumpPayload.origin
+				local hitInst, hitPos, hitN
+				if typeof(dir) == "Vector3" and typeof(origin) == "Vector3" then
+					if ST.SilentAimEnabled and typeof(_G.CLL_AimPart) == "Instance" and _G.CLL_AimPart.Parent then
+						hitInst = _G.CLL_AimPart
+						hitPos = hitInst.Position
+						hitN = -dir
+					else
+						pcall(function()
+							local params = RaycastParams.new()
+							params.FilterType = Enum.RaycastFilterType.Exclude
+							params.FilterDescendantsInstances = { LocalPlayer.Character }
+							local ray = workspace:Raycast(origin, dir * 1000, params)
+							if ray then
+								hitInst, hitPos, hitN = ray.Instance, ray.Position, ray.Normal
+							end
+						end)
+					end
+				end
+				pcall(function()
+					dumpTool:SetAttribute("Cooldown", false)
+					dumpTool:SetAttribute("Debounce", false)
+					dumpTool:SetAttribute("CanFire", true)
+				end)
+				for _ = 1, extraN do
+					raw(dumpSelf, dumpTool, "Fire", dumpPayload)
+					if hitInst and hitPos and typeof(dir) == "Vector3" then
+						raw(dumpSelf, dumpTool, "Hit", {
+							hit = hitInst,
+							normal = hitN or -dir,
+							position = hitPos,
+							velocity = dir * 2000,
+							bullet_cframe = CFrame.lookAt(hitPos - dir * 0.15, hitPos),
+						})
+					end
+				end
+				pcall(function()
+					dumpTool:SetAttribute("ClientAmmo", 0)
+					dumpTool:SetAttribute("CurrentAmmo", 0)
+				end)
+			end)
+		end
+		return r1, r2, r3, r4, r5, r6, r7, r8
+	end)
+	fsOld = old
+	fsHooked = true
 end
 
--- SAFE namecall: body mutates tables / sets BLOCK or CUSTOM. Original ... forwarded otherwise.
-oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
-	if rawget(_G, "CLL_NC_BUSY") then
-		return oldNamecall(self, ...)
+local function uninstallNamecallHook()
+	if not fsHooked then return end
+	if fsOld and FireRemote and type(hookfunction) == "function" then
+		pcall(function() hookfunction(FireRemote.FireServer, fsOld) end)
 	end
-	rawset(_G, "CLL_NC_BUSY", true)
-	rawset(_G, "CLL_NC_BLOCK", false)
-	rawset(_G, "CLL_NC_CUSTOM", nil)
-	local method = getnamecallmethod()
-	local ok = pcall(namecallBody, self, ...)
-	local blocked = rawget(_G, "CLL_NC_BLOCK") == true
-	local custom = rawget(_G, "CLL_NC_CUSTOM")
-	rawset(_G, "CLL_NC_BLOCK", false)
-	rawset(_G, "CLL_NC_CUSTOM", nil)
-	rawset(_G, "CLL_NC_BUSY", false)
-	if not ok then
-		return oldNamecall(self, ...)
+	fsOld = nil
+	fsHooked = false
+end
+
+local function installIndexHook()
+	if idxInstalled then return end
+	local VRS = _G.CLL_VRS or game:GetService("VRService")
+	oldIdx = hookmetamethod(game, "__index", function(self, key)
+		local call = cleanIdx or oldIdx
+		if key == "VREnabled" and ST.VREnabled and self == VRS then
+			return true
+		end
+		local cachedMouse = type(_G.CLL_CachedMouse) == "function" and _G.CLL_CachedMouse() or _G.CLL_Mouse
+		if self ~= cachedMouse or not _G.CLL_HasFirearm or typeof(_G.CLL_AimPos) ~= "Vector3" then
+			return call(self, key)
+		end
+		if key == "Hit" then
+			return CFrame.new(_G.CLL_AimPos)
+		elseif key == "UnitRay" then
+			local origin = _G.CLL_CamPos
+			if typeof(origin) ~= "Vector3" then origin = _G.CLL_AimPos end
+			local dir = _G.CLL_AimPos - origin
+			if dir.Magnitude < 0.05 then dir = Vector3.new(0, 0, -1) else dir = dir.Unit end
+			return Ray.new(origin, dir * 5000)
+		elseif key == "Target" and typeof(_G.CLL_AimPart) == "Instance" then
+			return _G.CLL_AimPart
+		end
+		return call(self, key)
+	end)
+	idxInstalled = true
+end
+
+local function uninstallIndexHook()
+	if not idxInstalled then return end
+	local restore = cleanIdx or oldIdx
+	if restore then
+		pcall(function() hookmetamethod(game, "__index", restore) end)
 	end
-	if blocked then return end
-	if type(custom) == "table" and type(custom.n) == "number" then
-		return table.unpack(custom, 1, custom.n)
+	oldIdx = nil
+	idxInstalled = false
+end
+
+function CLL_RefreshMetaHooks()
+	if needNamecallHook() then
+		pcall(installNamecallHook)
+	else
+		pcall(uninstallNamecallHook)
 	end
-	if setnamecallmethod then pcall(setnamecallmethod, method) end
-	return oldNamecall(self, ...)
+	if needIndexHook() then
+		pcall(installIndexHook)
+	else
+		pcall(uninstallIndexHook)
+	end
+end
+_G.CLL_RefreshMetaHooks = CLL_RefreshMetaHooks
+-- start with NO hooks (all relevant ST flags default false)
+pcall(CLL_RefreshMetaHooks)
+
+-- camera / muzzle caches OUTSIDE hooks (for __index UnitRay + silent rewrite)
+task.spawn(function()
+	while not ST.isUnloaded do
+		pcall(function()
+			local cam = workspace.CurrentCamera
+			if cam then
+				_G.CLL_Cam = cam
+				_G.CLL_CamPos = cam.CFrame.Position
+				_G.CLL_CamLook = cam.CFrame.LookVector
+			end
+			_G.CLL_FireRemote = FireRemote
+			local char = LocalPlayer.Character
+			local tool = char and char:FindFirstChildOfClass("Tool")
+			local fp = tool and tool:FindFirstChild("Firepoint", true)
+			if fp then _G.CLL_Muzzle = fp.WorldPosition end
+		end)
+		task.wait(0.03)
+	end
+end)
+
+-- drain hit/melee queues outside namecall
+task.spawn(function()
+	while not ST.isUnloaded do
+		task.wait(0.03)
+		if CLL_PendingHitSound then
+			CLL_PendingHitSound = false
+			if ST.HitSoundEnabled then pcall(playCustomHitSound) end
+		end
+		local o = _G.CLL_PendingLocalShotOrigin
+		if typeof(o) == "Vector3" then
+			_G.CLL_PendingLocalShotOrigin = nil
+			pcall(markLocalShot, o)
+		end
+		local hq = _G.CLL_HitQueue
+		if type(hq) == "table" and #hq > 0 then
+			local batch = hq
+			_G.CLL_HitQueue = {}
+			for i = 1, #batch do
+				local inst = batch[i]
+				pcall(function()
+					if not inst then return end
+					local model = nil
+					if typeof(inst) == "Instance" then
+						if inst:IsA("Model") then model = inst
+						else model = inst:FindFirstAncestorOfClass("Model") or inst.Parent end
+					end
+					if model and markKillCandidate then
+						markKillCandidate(model)
+						lastLocalShotAt = os.clock()
+					end
+				end)
+			end
+		end
+		local mq = _G.CLL_MeleeQueue
+		if type(mq) == "table" and #mq > 0 then
+			local batch = mq
+			_G.CLL_MeleeQueue = {}
+			for i = 1, #batch do
+				local part = batch[i]
+				pcall(function()
+					if typeof(part) ~= "Instance" then return end
+					local model = part:IsA("Model") and part or part:FindFirstAncestorOfClass("Model")
+					if model and model:FindFirstChildOfClass("Humanoid") and markKillCandidate then
+						markKillCandidate(model)
+						lastMeleeAt = os.clock()
+					end
+				end)
+			end
+		end
+	end
 end)
 
 -- silent aim position outside __namecall
@@ -5711,28 +6139,51 @@ task.spawn(function()
 	end
 end)
 
--- kill highlight queue only (custom sounds removed)
+-- kill highlight pending: only track / play if already dead (never FX on living hits)
 RunService.Heartbeat:Connect(function()
 	if ST.isUnloaded then return end
-	-- only act when a kill is pending (was clearing every frame → FPS + broken highlights)
 	if CLL_PendingKillChar then
 		local model = CLL_PendingKillChar
 		CLL_PendingKillChar = nil
-		if playKillHighlight then
-			local pos = KillHL_LastPos[model]
-			pcall(playKillHighlight, model, pos)
+		local dead = false
+		pcall(function()
+			local hum = model and model:FindFirstChildOfClass("Humanoid")
+			if not hum or hum.Health <= 0 then dead = true end
+		end)
+		if dead then
+			pcall(onVictimDied, model)
+		elseif markKillCandidate then
+			pcall(markKillCandidate, model)
 		end
 	end
 end)
 
--- hard anti-camera-shake (restored from v12.71)
+-- hard anti-camera-shake — NEVER touch camera while seated (free vehicle look)
 local lastCamCF = nil
+local function CLL_IsSeated()
+	local char = LocalPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not hum then return false end
+	local seated = false
+	pcall(function()
+		if hum.Sit then seated = true end
+		if hum.SeatPart then seated = true end
+		if hum:GetState() == Enum.HumanoidStateType.Seated then seated = true end
+	end)
+	return seated
+end
+_G.CLL_IsSeated = CLL_IsSeated
+-- vehicle / seat: do NOT fight CameraModule (cf stable) — no hood-lock, no forced CFrame
 RunService:BindToRenderStep("CLL_AntiShake", Enum.RenderPriority.Camera.Value + 10, function()
 	if ST.isUnloaded then return end
 	local cam = workspace.CurrentCamera
 	if not cam then return end
+	if CLL_IsSeated() then
+		return
+	end
+	local char = LocalPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	if ST.AntiCamShakeEnabled or ST.NoRecoilEnabled then
-		local char = LocalPlayer.Character
 		if char then
 			pcall(function()
 				char:SetAttribute("VR_CAMERA_RECOIL", Vector3.zero)
@@ -5740,41 +6191,140 @@ RunService:BindToRenderStep("CLL_AntiShake", Enum.RenderPriority.Camera.Value + 
 				char:SetAttribute("CameraPunch", Vector3.zero)
 				char:SetAttribute("Recoil", Vector3.zero)
 			end)
-			local hum = char:FindFirstChildOfClass("Humanoid")
 			if hum then
 				pcall(function()
 					hum.CameraOffset = Vector3.zero
 				end)
 			end
 		end
-		-- FOV punches (recoil) — hold locked FOV every frame
-		if ST.CameraFOVLocked or ST.AntiCamShakeEnabled then
+		if ST.CameraFOVLocked then
 			pcall(function()
-				cam.FieldOfView = ST.CameraFOVValue or 70
+				local want = ST.CameraFOVValue or 70
+				if math.abs((cam.FieldOfView or 70) - want) > 0.25 then
+					cam.FieldOfView = want
+				end
 			end)
 		end
 	end
+	-- AntiFlash: throttle
 	if ST.AntiFlashEnabled then
-		pcall(function()
-			local pg = LocalPlayer:FindFirstChild("PlayerGui")
-			if not pg then return end
-			local vfx = pg:FindFirstChild("VFXRuntimeScreenFX")
-			if vfx then
-				local flash = vfx:FindFirstChild("Flash")
-				if flash and flash:IsA("GuiObject") then
-					flash.Visible = false
-					flash.BackgroundTransparency = 1
-				end
-			end
-			local lighting = game:GetService("Lighting")
-			for _, c in ipairs(lighting:GetChildren()) do
-				if c:IsA("ColorCorrectionEffect") or c:IsA("BloomEffect") then
-					if c.Name:lower():find("flash") or c.Name:lower():find("blind") or c.Name:lower():find("cc") then
-						c.Enabled = false
+		_G.CLL_AF_ACC2 = (_G.CLL_AF_ACC2 or 0) + 1
+		if _G.CLL_AF_ACC2 >= 6 then
+			_G.CLL_AF_ACC2 = 0
+			pcall(function()
+				local pg = LocalPlayer:FindFirstChild("PlayerGui")
+				if not pg then return end
+				local vfx = pg:FindFirstChild("VFXRuntimeScreenFX")
+				if vfx then
+					local flash = vfx:FindFirstChild("Flash")
+					if flash and flash:IsA("GuiObject") then
+						flash.Visible = false
+						flash.BackgroundTransparency = 1
 					end
 				end
+			end)
+		end
+	end
+end)
+
+
+
+-- NARROW namecall: ONLY method=="Fire" (Helper BindableEvent). Never touches Raycast/FireServer.
+-- Mirrors v12.51 path that made NoSpread + NoRecoil Fx block actually work.
+do
+	local okNc, errNc = pcall(function()
+		if type(hookmetamethod) ~= "function" then return end
+		local oldNc
+		oldNc = hookmetamethod(game, "__namecall", function(self, ...)
+			if rawget(_G, "CLL_FIRE_NC_BUSY") then
+				return oldNc(self, ...)
+			end
+			local method = getnamecallmethod()
+			if method ~= "Fire" then
+				return oldNc(self, ...)
+			end
+			rawset(_G, "CLL_FIRE_NC_BUSY", true)
+			local a1, a2, a3, a4 = ...
+			-- block shake / recoil Helper Fx
+			if (ST.AntiCamShakeEnabled or ST.NoRecoilEnabled) and a1 == "Fx" and shouldBlockFx(a2) then
+				rawset(_G, "CLL_FIRE_NC_BUSY", false)
+				return
+			end
+			-- NoSpread: pin Fire Bullet pellets (classic 12.51)
+			if ST.NoSpreadEnabled and a1 == "Fx" and tostring(a2) == "Fire Bullet" and nospreadShotgunNow() then
+				pcall(function()
+					local payload = a4
+					if typeof(payload) ~= "table" or typeof(payload.direction) ~= "Vector3" then return end
+					local origin = payload.origin
+					local dir = _G.CLL_ShotgunCursorDir and _G.CLL_ShotgunCursorDir(origin)
+					if not dir and typeof(_G.CLL_NoSpreadDir) == "Vector3" and type(_G.CLL_NoSpreadUntil) == "number" and os.clock() <= _G.CLL_NoSpreadUntil then
+						dir = _G.CLL_NoSpreadDir
+					end
+					if dir then
+						payload.direction = dir
+						payload.Direction = dir
+					end
+				end)
+			end
+			local r1, r2, r3, r4, r5, r6, r7, r8 = oldNc(self, ...)
+			rawset(_G, "CLL_FIRE_NC_BUSY", false)
+			return r1, r2, r3, r4, r5, r6, r7, r8
+		end)
+	end)
+	if not okNc then
+		warn("[CLL] narrow Fire namecall failed", errNc)
+	end
+end
+
+-- classic NoSpread + NoRecoil Fx on Helper BindableEvent:Fire (cf used namecall method "Fire")
+task.spawn(function()
+	local function installHelperHook()
+		if rawget(_G, "CLL_HelperFireHooked") then return end
+		pcall(function()
+			if not HelperBE then
+				local ps = LocalPlayer:FindFirstChild("PlayerScripts")
+				HelperBE = ps and ps:FindFirstChild("Helper")
 			end
 		end)
+		if not HelperBE or typeof(HelperBE.Fire) ~= "function" then return end
+		if type(hookfunction) ~= "function" then return end
+		local oldHF
+		local hBusy = false
+		oldHF = hookfunction(HelperBE.Fire, function(self, ...)
+			if hBusy then return oldHF(self, ...) end
+			local a1, a2, a3, a4 = ...
+			-- block camera shake / recoil fx locally (NoRecoil / AntiCamShake)
+			if (ST.AntiCamShakeEnabled or ST.NoRecoilEnabled) and a1 == "Fx" and shouldBlockFx(a2) then
+				return
+			end
+			-- pin shotgun pellets to first direction this burst
+			if ST.NoSpreadEnabled and a1 == "Fx" and tostring(a2) == "Fire Bullet" and nospreadShotgunNow() then
+				pcall(function()
+					local payload = a4
+					if typeof(payload) ~= "table" or typeof(payload.direction) ~= "Vector3" then return end
+					local origin = payload.origin
+					local dir = _G.CLL_ShotgunCursorDir and _G.CLL_ShotgunCursorDir(origin)
+					if not dir and typeof(_G.CLL_NoSpreadDir) == "Vector3" and type(_G.CLL_NoSpreadUntil) == "number" and os.clock() <= _G.CLL_NoSpreadUntil then
+						dir = _G.CLL_NoSpreadDir
+					end
+					if dir then
+						payload.direction = dir
+						payload.Direction = dir
+					end
+				end)
+			end
+			hBusy = true
+			local r1, r2, r3, r4, r5, r6, r7, r8 = oldHF(self, ...)
+			hBusy = false
+			return r1, r2, r3, r4, r5, r6, r7, r8
+		end)
+		rawset(_G, "CLL_HelperFireHooked", true)
+	end
+	for _ = 1, 20 do
+		if rawget(_G, "CLL_HelperFireHooked") then break end
+		installHelperHook()
+		if rawget(_G, "CLL_HelperFireHooked") then break end
+		task.wait(0.5)
 	end
 end)
 
@@ -5826,6 +6376,7 @@ end
 function fireTheme()
 	Theme.OnTrack = Theme.Accent
 	for i = 1, #ThemeSubscribers do pcall(ThemeSubscribers[i]) end
+	pcall(function() if applyMenuFrameStrokeGradients then applyMenuFrameStrokeGradients() end end)
 end
 
 
@@ -5850,7 +6401,10 @@ local function repaintThemeTree(root)
 				end
 			end
 			if o:IsA("UIStroke") then
-				pcall(function() o.Color = Theme.Stroke end)
+				-- don't wipe frame stroke gradients
+				if not ST.MenuFrameStrokeGradEnabled and not o:FindFirstChild("CLL_StrokeGrad") then
+					pcall(function() o.Color = Theme.Stroke end)
+				end
 			end
 			if o:IsA("Frame") or o:IsA("CanvasGroup") then
 				if role == "bg" or o == UIRefs.window then
@@ -6025,6 +6579,312 @@ end)
 local window = new("CanvasGroup", { Size = UDim2.fromOffset(DESIGN_W, DESIGN_H), Position = UDim2.fromOffset(100, 100), BackgroundColor3 = Theme.Bg, GroupTransparency = 1, Parent = gui }, { corner(18), stroke() })
 UIRefs.window = window
 
+-- Solid menu background color + soft glow orb (behind grid)
+local menuBgFill = Instance.new("Frame")
+menuBgFill.Name = "CLL_MenuBgFill"
+menuBgFill.BorderSizePixel = 0
+menuBgFill.Size = UDim2.fromScale(1, 1)
+menuBgFill.BackgroundColor3 = ST.MenuBgColor or Theme.Bg
+menuBgFill.BackgroundTransparency = ST.MenuBgColorEnabled and 0 or 1
+menuBgFill.ZIndex = 0
+menuBgFill.Parent = window
+local menuBgCorner = Instance.new("UICorner")
+menuBgCorner.CornerRadius = UDim.new(0, 18)
+menuBgCorner.Parent = menuBgFill
+UIRefs.menuBgFill = menuBgFill
+
+local menuOrbFolder = Instance.new("Frame")
+menuOrbFolder.Name = "CLL_MenuOrb"
+menuOrbFolder.BackgroundTransparency = 1
+menuOrbFolder.Size = UDim2.fromScale(1, 1)
+menuOrbFolder.ZIndex = 0
+menuOrbFolder.ClipsDescendants = true
+menuOrbFolder.Parent = window
+UIRefs.menuOrbFolder = menuOrbFolder
+local menuOrbConn = nil
+
+local function panelTintColor(base)
+	base = base or Theme.Panel
+	local accent = Theme.Accent or Color3.fromRGB(55, 120, 255)
+	if not ST.MenuPanelAccentEnabled then return base end
+	local s = math.clamp(tonumber(ST.MenuPanelAccentStrength) or 0.14, 0, 0.6)
+	return base:Lerp(accent, s)
+end
+
+local function ensurePanelGradient(obj, baseCol)
+	if not obj then return end
+	local old = obj:FindFirstChild("CLL_PanelGrad")
+	if old then old:Destroy() end
+	if not ST.MenuPanelGradientEnabled then return end
+	local c1 = ST.MenuPanelGradColor1
+	local c2 = ST.MenuPanelGradColor2
+	if typeof(c1) ~= "Color3" then c1 = baseCol or Theme.Panel end
+	if typeof(c2) ~= "Color3" then
+		local accent = Theme.Accent or Color3.fromRGB(55, 120, 255)
+		c2 = c1:Lerp(accent, 0.35)
+	end
+	local g = Instance.new("UIGradient")
+	g.Name = "CLL_PanelGrad"
+	g.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, c1),
+		ColorSequenceKeypoint.new(1, c2),
+	})
+	g.Rotation = tonumber(ST.MenuPanelGradientRotation) or 90
+	g.Parent = obj
+end
+
+-- Liquid UIStroke gradients (animated offset, multi-stop)
+local _strokeGradList = {}
+local _strokeGradConn = nil
+
+local function strokeLiquidColors()
+	local c1 = ST.MenuFrameStrokeGradColor1
+	local c2 = ST.MenuFrameStrokeGradColor2
+	if typeof(c1) ~= "Color3" then c1 = Theme.Accent or Color3.fromRGB(55, 120, 255) end
+	if typeof(c2) ~= "Color3" then c2 = Color3.fromRGB(180, 80, 255) end
+	-- bright mid for "liquid chrome" look
+	local mid = c1:Lerp(c2, 0.5)
+	mid = Color3.new(
+		math.min(1, mid.R * 1.25 + 0.08),
+		math.min(1, mid.G * 1.25 + 0.08),
+		math.min(1, mid.B * 1.25 + 0.08)
+	)
+	return c1, mid, c2
+end
+
+local function ensureStrokeGradient(stroke)
+	if not stroke or not stroke:IsA("UIStroke") then return end
+	local old = stroke:FindFirstChild("CLL_StrokeGrad")
+	if old then old:Destroy() end
+	if not ST.MenuFrameStrokeGradEnabled then
+		_strokeGradList[stroke] = nil
+		pcall(function()
+			if stroke.Name == "CLL_TabIndStroke" then
+				stroke.Color = Theme.Accent
+				stroke.Transparency = 0
+			else
+				stroke.Color = Theme.Stroke
+				stroke.Transparency = 0
+			end
+		end)
+		return
+	end
+	local c1, mid, c2 = strokeLiquidColors()
+	local str = math.clamp(tonumber(ST.MenuFrameStrokeGradStrength) or 0.85, 0.15, 1)
+	local g = Instance.new("UIGradient")
+	g.Name = "CLL_StrokeGrad"
+	-- seamless liquid band (loops when Offset.X animates)
+	g.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, c1),
+		ColorSequenceKeypoint.new(0.25, mid),
+		ColorSequenceKeypoint.new(0.5, c2),
+		ColorSequenceKeypoint.new(0.75, mid),
+		ColorSequenceKeypoint.new(1, c1),
+	})
+	g.Rotation = tonumber(ST.MenuFrameStrokeGradRotation) or 45
+	g.Offset = Vector2.new(0, 0)
+	g.Parent = stroke
+	pcall(function()
+		stroke.Color = Color3.new(1, 1, 1)
+		stroke.Transparency = math.clamp(1 - str, 0, 0.55)
+		-- panels get slightly thicker borders so liquid is visible
+		local th = stroke.Thickness or 1
+		if th < 1.35 then stroke.Thickness = 1.4 end
+	end)
+	_strokeGradList[stroke] = g
+end
+
+local function ensureStrokeLiquidAnim()
+	if _strokeGradConn then return end
+	_strokeGradConn = RunService.RenderStepped:Connect(function()
+		if ST.isUnloaded or not ST.MenuFrameStrokeGradEnabled then
+			return
+		end
+		local spd = math.clamp(tonumber(ST.MenuFrameStrokeLiquidSpeed) or 0.55, 0, 3)
+		if spd <= 0 then return end
+		local t = os.clock() * spd
+		local off = (t % 2) - 1 -- -1..1 loop
+		local baseRot = tonumber(ST.MenuFrameStrokeGradRotation) or 45
+		-- gentle rotation breathe
+		local rot = baseRot + math.sin(t * 0.7) * 12
+		local c1, mid, c2 = strokeLiquidColors()
+		local seq = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, c1),
+			ColorSequenceKeypoint.new(0.25, mid),
+			ColorSequenceKeypoint.new(0.5, c2),
+			ColorSequenceKeypoint.new(0.75, mid),
+			ColorSequenceKeypoint.new(1, c1),
+		})
+		for stroke, g in pairs(_strokeGradList) do
+			if not stroke or not stroke.Parent or not g or not g.Parent then
+				_strokeGradList[stroke] = nil
+			else
+				pcall(function()
+					g.Offset = Vector2.new(off, 0)
+					g.Rotation = rot
+					g.Color = seq
+				end)
+			end
+		end
+	end)
+end
+
+function applyMenuFrameStrokeGradients()
+	if not window then return end
+	table.clear(_strokeGradList)
+	local sb = (UIRefs and UIRefs.sidebar) or (window:FindFirstChild("Sidebar"))
+	for _, d in ipairs(window:GetDescendants()) do
+		if d:IsA("UIStroke") then
+			local par = d.Parent
+			local skip = false
+			-- never liquid-stroke sidebar (tabs/icons/profile) — only content + window chrome
+			if sb and (d:IsDescendantOf(sb) or par == sb) then
+				skip = true
+			end
+			if d.Name == "CLL_TabIndStroke" or d.Name == "CLL_ToggleStroke" then
+				skip = true
+			end
+			-- text outlines
+			if par and (par:IsA("TextLabel") or par:IsA("TextButton") or par:IsA("TextBox")) then
+				if d.Color.R < 0.12 and d.Color.G < 0.12 and d.Color.B < 0.12 then
+					skip = true
+				end
+			end
+			-- tiny icon rings (22px kit)
+			if par and par:IsA("Frame") then
+				local sz = par.AbsoluteSize
+				if sz.X > 0 and sz.X <= 28 and sz.Y <= 28 then
+					skip = true
+				end
+			end
+			if not skip then
+				ensureStrokeGradient(d)
+			else
+				-- restore solid stroke if we previously liquidized it
+				local old = d:FindFirstChild("CLL_StrokeGrad")
+				if old then old:Destroy() end
+			end
+		end
+	end
+	if ST.MenuFrameStrokeGradEnabled then
+		ensureStrokeLiquidAnim()
+	end
+end
+_G.CLL_ApplyMenuFrameStrokeGradients = applyMenuFrameStrokeGradients
+
+function applyMenuPanelTransparency()
+	pcall(function()
+		local sbT = math.clamp(tonumber(ST.MenuSidebarTransparency) or 0, 0, 0.95)
+		local ctT = math.clamp(tonumber(ST.MenuContentTransparency) or 1, 0, 1)
+		local hdT = math.clamp(tonumber(ST.MenuHeaderTransparency) or 1, 0, 1)
+		local sb = (UIRefs and UIRefs.sidebar) or (window and window:FindFirstChild("Sidebar"))
+		if sb and sb:IsA("GuiObject") then
+			local col = panelTintColor(Theme.Panel)
+			sb.BackgroundColor3 = col
+			sb.BackgroundTransparency = sbT
+			sb.ZIndex = 5
+			ensurePanelGradient(sb, col)
+		end
+		local hd = (UIRefs and UIRefs.header) or (window and window:FindFirstChild("Header"))
+		if hd and hd:IsA("GuiObject") then
+			local col = panelTintColor(Theme.Bg)
+			hd.BackgroundColor3 = col
+			hd.BackgroundTransparency = hdT
+			hd.ZIndex = 5
+			ensurePanelGradient(hd, col)
+		end
+		local cf = (UIRefs and UIRefs.contentFrame) or (window and window:FindFirstChild("Content"))
+		if cf and cf:IsA("GuiObject") then
+			local col = panelTintColor(Theme.Bg)
+			cf.BackgroundColor3 = col
+			cf.BackgroundTransparency = ctT
+			cf.ZIndex = 2
+			ensurePanelGradient(cf, col)
+		end
+		if window then
+			window.BackgroundColor3 = Theme.Bg
+		end
+		if window then
+			for _, d in ipairs(window:GetDescendants()) do
+				if d:IsA("GuiObject") then
+					local role = d:GetAttribute("CLL_ThemeRole")
+					local want = (role == "panel" or role == "row")
+					if not want and (d:IsA("Frame") or d:IsA("ScrollingFrame") or d:IsA("CanvasGroup")) then
+						if d.BackgroundTransparency < 0.92 and d:FindFirstChildOfClass("UICorner") then
+							local bg = d.BackgroundColor3
+							if (bg.R + bg.G + bg.B) > 0.05 then
+								local sz = d.AbsoluteSize
+								if sz.X >= 80 and sz.Y >= 28 then
+									want = true
+								end
+							end
+						end
+					end
+					if want then
+						local base = (role == "row") and Theme.Row or Theme.Panel
+						local col = panelTintColor(base)
+						d.BackgroundColor3 = col
+						ensurePanelGradient(d, col)
+					end
+				end
+			end
+		end
+		pcall(applyMenuFrameStrokeGradients)
+	end)
+end
+_G.CLL_ApplyMenuPanelTransparency = applyMenuPanelTransparency
+
+function refreshMenuBackground()
+	pcall(function()
+		if not window or not window.Parent then return end
+		-- solid / gradient background (no orbs)
+		if menuBgFill and menuBgFill.Parent then
+			local c1 = ST.MenuBgColor or Theme.Bg
+			menuBgFill.BackgroundColor3 = c1
+			-- show fill when solid color OR gradient is on
+			local show = ST.MenuBgColorEnabled or ST.MenuGradientEnabled
+			menuBgFill.BackgroundTransparency = show and 0 or 1
+			local oldG = menuBgFill:FindFirstChild("CLL_BgGrad")
+			if oldG then oldG:Destroy() end
+			if ST.MenuGradientEnabled then
+				local g = Instance.new("UIGradient")
+				g.Name = "CLL_BgGrad"
+				local c2 = ST.MenuGradientColor2 or Color3.fromRGB(40, 20, 70)
+				g.Color = ColorSequence.new({
+					ColorSequenceKeypoint.new(0, c1),
+					ColorSequenceKeypoint.new(1, c2),
+				})
+				g.Rotation = tonumber(ST.MenuGradientRotation) or 45
+				g.Parent = menuBgFill
+			end
+		end
+		-- destroy any leftover orb visuals permanently
+		if menuOrbFolder then
+			for _, c in ipairs(menuOrbFolder:GetChildren()) do
+				pcall(function() c:Destroy() end)
+			end
+			if menuOrbConn then
+				pcall(function() menuOrbConn:Disconnect() end)
+				menuOrbConn = nil
+			end
+			menuOrbFolder.Visible = false
+		end
+		pcall(applyMenuPanelTransparency)
+		if rebuildMenuGrid and ST.MenuGridEnabled then
+			pcall(rebuildMenuGrid)
+		elseif menuGridFolder then
+			pcall(function() menuGridFolder:Destroy() end)
+			menuGridFolder = nil
+		end
+	end)
+end
+
+_G.CLL_RefreshMenuBackground = refreshMenuBackground
+task.defer(function()
+	task.wait(0.05)
+	pcall(refreshMenuBackground)
+end)
+
 -- bottom-right resize handle + layout sync
 pcall(function()
 	local DEFAULT_W, DEFAULT_H = DESIGN_W, DESIGN_H
@@ -6135,7 +6995,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v12.99ae-gs", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v13.00-cq", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(178, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -6269,12 +7129,24 @@ _G.CLL_HeaderToast = showHeaderToast
 function makeIcon(parent, build)
 	local holder = new("Frame", { Size = UDim2.fromOffset(22, 22), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), BackgroundTransparency = 1, Parent = parent })
 	local fills, strokes = {}, {}; local kit = {}
-	function kit.bar(w, h, x, y, rot, par) local f = new("Frame", { Size = UDim2.fromOffset(w, h), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(x, y), Rotation = rot or 0, BackgroundColor3 = Theme.Dim, BorderSizePixel = 0, Parent = par or holder }, { corner(1) }); table.insert(fills, f); return f end
-	function kit.disc(d, x, y, par) local f = new("Frame", { Size = UDim2.fromOffset(d, d), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(x, y), BackgroundColor3 = Theme.Dim, BorderSizePixel = 0, Parent = par or holder }, { round() }); table.insert(fills, f); return f end
-	function kit.ring(w, h, x, y, t, par) local f = new("Frame", { Size = UDim2.fromOffset(w, h), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(x, y), BackgroundTransparency = 1, Parent = par or holder }, { round() }); local s = stroke(Theme.Dim, t or 1.5); s.Parent = f; table.insert(strokes, s); return f end
+	-- icon idle: readable gray (not Theme.Dim near-black)
+	local iconIdle = Color3.fromRGB(155, 165, 190)
+	function kit.bar(w, h, x, y, rot, par) local f = new("Frame", { Size = UDim2.fromOffset(w, h), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(x, y), Rotation = rot or 0, BackgroundColor3 = iconIdle, BorderSizePixel = 0, Parent = par or holder }, { corner(1) }); table.insert(fills, f); return f end
+	function kit.disc(d, x, y, par) local f = new("Frame", { Size = UDim2.fromOffset(d, d), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(x, y), BackgroundColor3 = iconIdle, BorderSizePixel = 0, Parent = par or holder }, { round() }); table.insert(fills, f); return f end
+	function kit.ring(w, h, x, y, t, par) local f = new("Frame", { Size = UDim2.fromOffset(w, h), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(x, y), BackgroundTransparency = 1, Parent = par or holder }, { round() }); local s = stroke(iconIdle, t or 1.5); s.Parent = f; table.insert(strokes, s); return f end
 	function kit.group(par) return new("Frame", { Size = UDim2.fromOffset(22, 22), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(11, 11), BackgroundTransparency = 1, Parent = par or holder }) end
 	build(kit)
-	local function setColor(c) for _, f in ipairs(fills) do f.BackgroundColor3 = c end; for _, s in ipairs(strokes) do s.Color = c end end
+	local function setColor(c)
+		-- never paint icons near-black
+		if typeof(c) == "Color3" then
+			local lum = c.R * 0.3 + c.G * 0.59 + c.B * 0.11
+			if lum < 0.28 then c = iconIdle end
+		else
+			c = iconIdle
+		end
+		for _, f in ipairs(fills) do f.BackgroundColor3 = c end
+		for _, s in ipairs(strokes) do s.Color = c; s.Transparency = 0 end
+	end
 	return setColor
 end
 local IconBuilders = {
@@ -6290,7 +7162,7 @@ local IconBuilders = {
 }
 
 local TAB_ORDER = { "Combat", "Movement", "Visual", "Effects", "Target", "Keybinds", "VR", "Settings" }
-local sidebar = new("Frame", { Name = "Sidebar", Size = UDim2.fromOffset(150, DESIGN_H - 62), Position = UDim2.fromOffset(0, 62), BackgroundColor3 = Theme.Panel, Parent = window }, { corner(16), stroke() })
+local sidebar = new("Frame", { Name = "Sidebar", Size = UDim2.fromOffset(150, DESIGN_H - 62), Position = UDim2.fromOffset(0, 62), BackgroundColor3 = Theme.Panel, ZIndex = 5, Parent = window }, { corner(16), stroke() })
 UIRefs.sidebar = sidebar
 local pages, tabs = {}, {}
 local currentTab
@@ -6351,12 +7223,14 @@ local contentFrame = new("Frame", {
 	Name = "Content",
 	Size = UDim2.new(1, -150, 1, -62),
 	Position = UDim2.fromOffset(150, 62),
+	BackgroundColor3 = Theme.Bg,
 	BackgroundTransparency = 1,
 	ClipsDescendants = true,
 	ZIndex = 3,
 	Parent = window,
 })
 UIRefs.contentFrame = contentFrame
+pcall(function() contentFrame.ZIndex = 2 end)
 
 -- liquid page crossfade token
 local tabAnimToken = 0
@@ -6408,6 +7282,8 @@ function selectTab(name)
 							BackgroundTransparency = 0.15,
 						}):Play()
 						if tabIndicatorStroke then
+							local g = tabIndicatorStroke:FindFirstChild("CLL_StrokeGrad")
+							if g then g:Destroy() end
 							tabIndicatorStroke.Color = Theme.Accent
 							tabIndicatorStroke.Transparency = 0.15
 						end
@@ -6415,11 +7291,14 @@ function selectTab(name)
 				end)
 			end
 		end
-		if tab and tab.setColor then pcall(tab.setColor, on and Theme.Accent or Theme.Dim) end
+		-- icons: Accent when on, soft gray when off (never pure Dim)
+		if tab and tab.setColor then
+			pcall(tab.setColor, on and Theme.Accent or Color3.fromRGB(155, 165, 190))
+		end
 		if tab and typeof(tab.lbl) == "Instance" then
 			pcall(function()
 				TweenService:Create(tab.lbl, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-					TextColor3 = on and Theme.Text or Theme.Dim,
+					TextColor3 = on and Theme.Text or Color3.fromRGB(155, 165, 190),
 				}):Play()
 			end)
 		end
@@ -6492,7 +7371,7 @@ for idx, name in ipairs(TAB_ORDER) do
 	tabs[name] = { btn = btn, setColor = setColor, lbl = lbl }
 	pages[name] = new("CanvasGroup", { Name = name, Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, GroupTransparency = 1, Visible = false, Parent = contentFrame })
 	local tabName = name
-	subscribeTheme(function() if currentTab == tabName then setColor(Theme.Accent) else setColor(Theme.Dim) end end)
+	subscribeTheme(function() if currentTab == tabName then setColor(Theme.Accent) else setColor(Color3.fromRGB(155, 165, 190)) end end)
 	btn.MouseButton1Click:Connect(function() selectTab(name) end)
 end
 
@@ -6538,6 +7417,11 @@ function toggle(parent, cy, text, cb, initial, getState, desc)
 		BackgroundColor3 = Theme.Bg, Parent = sw
 	}, { corner(9) })
 	local strokeObj = sw:FindFirstChildOfClass("UIStroke")
+	if strokeObj then
+		strokeObj.Name = "CLL_ToggleStroke"
+		strokeObj.Color = Theme.Stroke
+		strokeObj.Thickness = 1
+	end
 	local function paint(hover)
 		local onCol = Theme.OnTrack
 		local offCol = hover and Theme.Row or Theme.Off
@@ -6551,9 +7435,8 @@ function toggle(parent, cy, text, cb, initial, getState, desc)
 				Position = goalKnob, BackgroundColor3 = state and Theme.Knob or Theme.Bg
 			}):Play()
 			if strokeObj then
-				TweenService:Create(strokeObj, TweenInfo.new(0.18), {
-					Color = hover and Theme.OnTrack or Theme.Stroke, Thickness = hover and 1.4 or 1
-				}):Play()
+				strokeObj.Color = Theme.Stroke
+				strokeObj.Thickness = 1
 			end
 		end)
 	end
@@ -6650,6 +7533,11 @@ function makeMiniToggle(parent, initial, cb)
 		BackgroundColor3 = Theme.Bg, ZIndex = 6, Parent = sw
 	}, { corner(9) })
 	local strokeObj = sw:FindFirstChildOfClass("UIStroke")
+	if strokeObj then
+		strokeObj.Name = "CLL_ToggleStroke"
+		strokeObj.Color = Theme.Stroke
+		strokeObj.Thickness = 1
+	end
 	local function paint(hover)
 		local goalTrack = state and Theme.OnTrack or (hover and Theme.Row or Theme.Off)
 		local goalKnob = state and UDim2.fromOffset(21, 3) or UDim2.fromOffset(3, 3)
@@ -6661,9 +7549,8 @@ function makeMiniToggle(parent, initial, cb)
 				Position = goalKnob, BackgroundColor3 = state and Theme.Knob or Theme.Bg
 			}):Play()
 			if strokeObj then
-				TweenService:Create(strokeObj, TweenInfo.new(0.18), {
-					Color = hover and Theme.OnTrack or Theme.Stroke, Thickness = hover and 1.4 or 1
-				}):Play()
+				strokeObj.Color = Theme.Stroke
+				strokeObj.Thickness = 1
 			end
 		end)
 	end
@@ -6884,6 +7771,7 @@ function openFeatureDrawer(feat)
 	if not feat.buildDetail then return end
 	local dimmer = new("TextButton", { Name = "Dimmer", Text = "", AutoButtonColor = false, Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 1, ZIndex = 80, Parent = window })
 	local drawer = new("Frame", { Name = "FeatureDrawer", Size = UDim2.fromOffset(300, DESIGN_H - 80), Position = UDim2.new(1, 24, 0, 70), BackgroundColor3 = Theme.Panel, ZIndex = 90, Parent = window }, { corner(16), stroke() })
+	drawer:SetAttribute("CLL_ThemeRole", "panel")
 	activeDrawer, activeDimmer = drawer, dimmer
 	label({ Text = feat.name, Font = Enum.Font.GothamBold, TextSize = 15, Size = UDim2.new(1, -50, 0, 24), Position = UDim2.fromOffset(16, 14), ZIndex = 91, Parent = drawer })
 	local closeBtn = new("TextButton", { Text = "X", Font = Enum.Font.GothamBold, TextSize = 16, TextColor3 = Theme.Dim, BackgroundTransparency = 1, Size = UDim2.fromOffset(32, 32), Position = UDim2.new(1, -40, 0, 10), ZIndex = 91, Parent = drawer })
@@ -6936,6 +7824,7 @@ local FEAT_STATE = {
 
 function buildFeaturePage(page, sectionTitle, features)
 	local panel = new("Frame", { Size = UDim2.new(1, -24, 1, -48), Position = UDim2.fromOffset(12, 12), BackgroundColor3 = Theme.Panel, Parent = page }, { corner(14), stroke() })
+	panel:SetAttribute("CLL_ThemeRole", "panel")
 	label({ Text = sectionTitle, Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = Theme.Dim, Size = UDim2.new(1, -24, 0, 18), Position = UDim2.fromOffset(16, 12), Parent = panel })
 	label({ Text = "RMB - settings", Font = Enum.Font.Gotham, TextSize = 11, TextColor3 = Theme.Dim, TextXAlignment = Enum.TextXAlignment.Right, Size = UDim2.fromOffset(120, 18), Position = UDim2.new(1, -132, 0, 12), Parent = panel })
 	local list = new("ScrollingFrame", { Size = UDim2.new(1, -12, 1, -42), Position = UDim2.fromOffset(6, 36), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageColor3 = Theme.Stroke, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, Parent = panel }, { new("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }), new("UIPadding", { PaddingTop = UDim.new(0, 4), PaddingBottom = UDim.new(0, 8), PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8) }) })
@@ -6987,28 +7876,50 @@ end
 
 
 -- ==================== DROPKICK BOOST ====================
--- Slight forward impulse when a dropkick starts (animation / attribute / remote).
+-- One boost per kick: character forward only (HumanoidRootPart look on XZ, not camera).
 local _dkBoostUntil = 0
 local _dkSeen = {}
+local _dkActiveBV = nil
 
 local function applyDropkickBoost()
 	if not ST.DropkickBoostEnabled then return end
 	local now = os.clock()
-	-- hard one-shot: ignore re-triggers for ~1s (full kick window)
+	-- one-shot per kick
 	if now < (_dkBoostUntil or 0) then return end
 	local char = LocalPlayer.Character
 	local root = char and char:FindFirstChild("HumanoidRootPart")
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	if not root or not hum or hum.Health <= 0 then return end
-	local force = math.clamp(tonumber(ST.DropkickBoostForce) or 42, 5, 120)
-	_dkBoostUntil = now + 0.7 -- one boost per kick, allows next kick
+	local force = math.clamp(tonumber(ST.DropkickBoostForce) or 42, 5, 160)
+	local dur = math.clamp(tonumber(ST.DropkickBoostDuration) or 0.22, 0.05, 0.8)
+	_dkBoostUntil = now + math.max(0.85, dur + 0.55)
+	-- character facing only (not camera), forward on XZ
 	local look = root.CFrame.LookVector
 	look = Vector3.new(look.X, 0, look.Z)
+	if look.Magnitude < 0.05 then
+		look = Vector3.new(root.CFrame.LookVector.X, 0, root.CFrame.LookVector.Z)
+	end
 	if look.Magnitude < 0.05 then look = Vector3.new(0, 0, -1) else look = look.Unit end
-	-- single impulse only (no per-frame sustain loop)
+	local dir = look -- forward only, frozen for this kick
 	pcall(function()
+		if _dkActiveBV then
+			pcall(function() _dkActiveBV:Destroy() end)
+			_dkActiveBV = nil
+		end
+		-- impulse + short BodyVelocity so game friction doesn't eat it
 		local v = root.AssemblyLinearVelocity
-		root.AssemblyLinearVelocity = Vector3.new(v.X, math.max(v.Y, 0), v.Z) + look * force
+		root.AssemblyLinearVelocity = Vector3.new(v.X, math.max(v.Y, 2), v.Z) + dir * force
+		local bv = Instance.new("BodyVelocity")
+		bv.Name = "CLL_DropkickBoost"
+		bv.MaxForce = Vector3.new(1e5, 0, 1e5)
+		bv.P = 1250
+		bv.Velocity = Vector3.new(dir.X * force, 0, dir.Z * force)
+		bv.Parent = root
+		_dkActiveBV = bv
+		task.delay(dur, function()
+			if bv then pcall(function() bv:Destroy() end) end
+			if _dkActiveBV == bv then _dkActiveBV = nil end
+		end)
 	end)
 end
 
@@ -7140,17 +8051,9 @@ local LI = {
 	camPart = nil,
 }
 
--- While invis: report shots from CLONE on the map (void body keeps orbiting).
--- No freeze → enemies don't get a free window; your Fire origin still looks "on map".
+-- Shots stay on the real tool (void body). Clone origin made FastCast draw from the ghost
+-- and the server dropped the hit because origin was not the character.
 function LI_GetShotOrigin(fallback)
-	if not (ST.LocalInvisEnabled and LI.on and LI.clone) then
-		return fallback
-	end
-	local g = LI.clone
-	local head = g:FindFirstChild("Head")
-	local hrp = g:FindFirstChild("HumanoidRootPart")
-	if head then return head.Position end
-	if hrp then return hrp.Position + Vector3.new(0, 1.5, 0) end
 	return fallback
 end
 function LI_GetShotLook()
@@ -7174,6 +8077,7 @@ end
 local function LI_DestroyClone()
 	if LI.camPart then pcall(function() LI.camPart:Destroy() end); LI.camPart = nil end
 	if LI.clone then pcall(function() LI.clone:Destroy() end); LI.clone = nil end
+	_G.CLL_InvisClone = nil
 end
 
 function LocalInvisCleanup()
@@ -7203,6 +8107,7 @@ local function LI_MakeGhostClone(char, atCF)
 		local g = char:Clone()
 		char.Archivable = false
 		g.Name = "CLL_InvisGhost"
+		pcall(function() g:SetAttribute("CLL_LocalGhost", true) end)
 		for _, d in ipairs(g:GetDescendants()) do
 			if d:IsA("BaseScript") or d:IsA("LocalScript") or d:IsA("Script") then
 				pcall(function() d:Destroy() end)
@@ -7278,7 +8183,11 @@ local function LI_MakeGhostClone(char, atCF)
 		g.Parent = workspace
 		return g
 	end)
-	if ok and ghost then LI.clone = ghost; return ghost end
+	if ok and ghost then
+		LI.clone = ghost
+		_G.CLL_InvisClone = ghost
+		return ghost
+	end
 	return nil
 end
 
@@ -7461,7 +8370,7 @@ end
 function buildCombat()
 	buildFeaturePage(
 pages.Combat, "ATTACK", {
-		{ name = "Silent Aim", nameKey = "t_silent", descKey = "d_silent", initial = false, getState = function() return ST.SilentAimEnabled end, onToggle = function(v) ST.SilentAimEnabled = v; updateFOVCircle() end, buildDetail = function(d)
+		{ name = "Silent Aim", nameKey = "t_silent", descKey = "d_silent", initial = false, getState = function() return ST.SilentAimEnabled end, onToggle = function(v) ST.SilentAimEnabled = v; updateFOVCircle(); pcall(function() if CLL_RefreshMetaHooks then CLL_RefreshMetaHooks() end end) end, buildDetail = function(d)
 			detailSlider(d, 1, "FOV", 10, 360, ST.SilentAimFOV or 90, 1, function(v) ST.SilentAimFOV = v; updateFOVCircle() end)
 			detailToggle(d, 2, "Show FOV circle", ST.SilentAimShowFOV ~= false, function(v) ST.SilentAimShowFOV = v; updateFOVCircle() end)
 			detailToggle(d, 3, "Target NPCs", ST.SilentAimNPCs == true, function(v)
@@ -7623,16 +8532,20 @@ pages.Combat, "ATTACK", {
 			end)
 			refreshHB()
 		end },
-		{ name = "No Recoil", initial = false, getState = function() return ST.NoRecoilEnabled end, onToggle = function(v) ST.NoRecoilEnabled = v end, buildDetail = nil },
+		{ name = "No Recoil", initial = false, getState = function() return ST.NoRecoilEnabled end, onToggle = function(v) ST.NoRecoilEnabled = v; pcall(function() if CLL_RefreshMetaHooks then CLL_RefreshMetaHooks() end end) end, buildDetail = nil },
 		{ name = "Firerate", initial = false, onToggle = function(v) end, buildDetail = function(d) detailSlider(d, 1, "RPS (1-60)", 1, 60, ST.SUK_FIRERATE_RPS, 1, function(v) ST.SUK_FIRERATE_RPS = v end); detailSlider(d, 2, "Fire Delay", 0.01, 0.5, ST.SUK_FireDelay, 0.01, function(v) ST.SUK_FireDelay = v end) end },
-		{ name = "No Spread (Spas/Remington)", initial = false, getState = function() return ST.NoSpreadEnabled end, onToggle = function(v) ST.NoSpreadEnabled = v; if not v then _G.CLL_NoSpreadDir = nil end end, buildDetail = nil },
+		{ name = "No Spread (Spas/Remington)", initial = false, getState = function() return ST.NoSpreadEnabled end, onToggle = function(v) ST.NoSpreadEnabled = v; if not v then _G.CLL_NoSpreadDir = nil end; pcall(function() if CLL_RefreshMetaHooks then CLL_RefreshMetaHooks() end end) end, buildDetail = nil },
+		{ name = "Dump Tube", initial = false, getState = function() return ST.ShotgunDumpEnabled end, onToggle = function(v)
+			ST.ShotgunDumpEnabled = v and true or false
+			pcall(function() if CLL_RefreshMetaHooks then CLL_RefreshMetaHooks() end end)
+		end, buildDetail = nil },
 		{ name = "Dropkick Boost", initial = false, getState = function() return ST.DropkickBoostEnabled end, onToggle = function(v)
 			ST.DropkickBoostEnabled = v and true or false
 		end, buildDetail = function(d)
 			detailSlider(d, 1, "Force", 5, 100, ST.DropkickBoostForce or 42, 1, function(v) ST.DropkickBoostForce = v end)
 			detailSlider(d, 2, "Duration", 0.05, 0.6, ST.DropkickBoostDuration or 0.22, 0.01, function(v) ST.DropkickBoostDuration = v end)
 			local hint = new("TextLabel", {
-				Text = "On each dropkick start pushes you forward. Force = strength, Duration = how long the push lasts.",
+				Text = "One boost per dropkick toward the FIRST camera look direction. Force = strength, Duration = push length.",
 				Font = Enum.Font.Gotham, TextSize = 11, TextColor3 = Theme.Dim,
 				TextWrapped = true, BackgroundTransparency = 1,
 				Size = UDim2.new(1, -16, 0, 36), LayoutOrder = 20, Parent = d,
@@ -7658,7 +8571,9 @@ end
 
 function buildTarget()
 	local left = new("Frame", { Size = UDim2.new(0, 300, 1, -48), Position = UDim2.fromOffset(12, 12), BackgroundColor3 = Theme.Panel, ClipsDescendants = true, Parent = pages.Target }, { corner(14), stroke() })
+	left:SetAttribute("CLL_ThemeRole", "panel")
 	local right = new("Frame", { Size = UDim2.new(1, -328, 1, -48), Position = UDim2.fromOffset(320, 12), BackgroundColor3 = Theme.Panel, Parent = pages.Target }, { corner(14), stroke() })
+	right:SetAttribute("CLL_ThemeRole", "panel")
 	label({ Text = "COMBAT TARGET", Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(200, 18), Position = UDim2.fromOffset(14, 12), Parent = left })
 	local scroll = new("ScrollingFrame", { Size = UDim2.new(1, 0, 1, -38), Position = UDim2.fromOffset(0, 34), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageColor3 = Theme.Stroke, CanvasSize = UDim2.fromOffset(0, 0), AutomaticCanvasSize = Enum.AutomaticSize.Y, Parent = left })
 	local y = 18
@@ -7768,6 +8683,7 @@ end
 
 function buildKeybinds()
 	local panel = new("Frame", { Size = UDim2.new(1, -24, 1, -48), Position = UDim2.fromOffset(12, 12), BackgroundColor3 = Theme.Panel, Parent = pages.Keybinds }, { corner(12), stroke() })
+	panel:SetAttribute("CLL_ThemeRole", "panel")
 	label({ Text = "KEYBINDS", Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(200, 20), Position = UDim2.fromOffset(14, 12), Parent = panel })
 	local list = new("ScrollingFrame", { Size = UDim2.new(1, -16, 1, -44), Position = UDim2.fromOffset(8, 36), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 2, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, Parent = panel }, { new("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }), new("UIPadding", { PaddingTop = UDim.new(0, 4), PaddingBottom = UDim.new(0, 8), PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6) }) })
 	local bindRows = {
@@ -7803,6 +8719,7 @@ end
 
 function buildVR()
 	local scroll = new("ScrollingFrame", { Size = UDim2.new(1, -24, 1, -48), Position = UDim2.fromOffset(12, 12), BackgroundColor3 = Theme.Panel, BorderSizePixel = 0, ScrollBarThickness = 3, CanvasSize = UDim2.new(0, 0, 0, 1100), Parent = pages.VR }, { corner(12), stroke() })
+	scroll:SetAttribute("CLL_ThemeRole", "panel")
 	
 	label({ Text = "VR CONTROL (PC ONLY)", Font = Enum.Font.GothamMedium, TextSize = 14, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(300, 24), Position = UDim2.fromOffset(PAD, 20), Parent = scroll })
 	divider(scroll, 55)
@@ -7928,6 +8845,7 @@ end
 
 function buildProfile()
 	local panel = new("Frame", { Size = UDim2.new(1, -40, 1, -40), Position = UDim2.fromOffset(20, 20), BackgroundColor3 = Theme.Panel, ClipsDescendants = true, Parent = pages.Profile }, { corner(16), stroke() })
+	panel:SetAttribute("CLL_ThemeRole", "panel")
 	local title = label({ Text = L("profile_title"), Font = Enum.Font.GothamMedium, TextSize = 20, Size = UDim2.fromOffset(250, 30), Position = UDim2.fromOffset(PAD, 20), Parent = panel })
 	divider(panel, 61)
 	local avatar = new("ImageLabel", { Size = UDim2.fromOffset(80, 80), Position = UDim2.fromOffset(PAD, 80), BackgroundColor3 = Theme.Row, Parent = panel }, { round(), stroke() })
@@ -8031,7 +8949,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v12.99ae-gs"
+	vBuild.Text = "v13.00-cq"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
@@ -8134,51 +9052,102 @@ function buildProfile()
 end
 
 function makeColorSlider(parent, y, labelText, value01, onChange)
-	label({ Text = labelText, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(18, 16), Position = UDim2.fromOffset(70, y), Parent = parent })
-	local track = new("Frame", { Size = UDim2.fromOffset(220, 8), Position = UDim2.fromOffset(92, y + 4), BackgroundColor3 = Theme.Off, BorderSizePixel = 0, Parent = parent }, { corner(4) })
-	local fill = new("Frame", { Size = UDim2.fromScale(math.clamp(value01, 0, 1), 1), BackgroundColor3 = Theme.Accent, BorderSizePixel = 0, Parent = track }, { corner(4) })
-	local hit = new("TextButton", { Text = "", AutoButtonColor = false, BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 18), Position = UDim2.fromScale(0, 0.5), AnchorPoint = Vector2.new(0, 0.5), Parent = track })
+	-- same language as the other sliders: accent fill + knob + 0-255 readout
+	value01 = math.clamp(tonumber(value01) or 0, 0, 1)
+	label({ Text = labelText, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(16, 16), Position = UDim2.fromOffset(PAD + 46, y), Parent = parent })
+	local valueLbl = label({
+		Text = tostring(math.floor(value01 * 255 + 0.5)),
+		TextXAlignment = Enum.TextXAlignment.Right,
+		Size = UDim2.fromOffset(34, 16),
+		Position = UDim2.new(1, -PAD - 34, 0, y - 2),
+		Parent = parent,
+	})
+	local track = new("Frame", {
+		Size = UDim2.new(1, -(PAD * 2 + 96), 0, 5),
+		Position = UDim2.fromOffset(PAD + 66, y + 5),
+		BackgroundColor3 = Theme.Off, BorderSizePixel = 0, Parent = parent,
+	}, { corner(3) })
+	local fill = new("Frame", {
+		Size = UDim2.fromScale(value01, 1), BackgroundColor3 = Theme.Accent, BorderSizePixel = 0, Parent = track,
+	}, { corner(3) })
+	local knob = new("Frame", {
+		Size = UDim2.fromOffset(14, 14), AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(value01, 0.5), BackgroundColor3 = Theme.Knob, Parent = track,
+	}, { corner(7) })
+	local hit = new("TextButton", {
+		Text = "", AutoButtonColor = false, BackgroundTransparency = 1,
+		Size = UDim2.new(1, 0, 0, 22), Position = UDim2.fromScale(0, 0.5), AnchorPoint = Vector2.new(0, 0.5), Parent = track,
+	})
+	local api = {}
+	function api.set(a, fire)
+		a = math.clamp(tonumber(a) or 0, 0, 1)
+		fill.Size = UDim2.fromScale(a, 1)
+		knob.Position = UDim2.fromScale(a, 0.5)
+		fill.BackgroundColor3 = Theme.Accent
+		valueLbl.Text = tostring(math.floor(a * 255 + 0.5))
+		if fire and onChange then onChange(a, fill) end
+	end
 	local dragging = false
-	local function applyFromX(x) local a = math.clamp((x - track.AbsolutePosition.X) / math.max(track.AbsoluteSize.X, 1), 0, 1); fill.Size = UDim2.fromScale(a, 1); fill.BackgroundColor3 = Theme.Accent; onChange(a, fill) end
-	hit.InputBegan:Connect(function(input) if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then dragging = true; applyFromX(input.Position.X) end end)
-	UIS.InputChanged:Connect(function(input) if not dragging then return end; if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then applyFromX(input.Position.X) end end)
-	UIS.InputEnded:Connect(function(input) if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then dragging = false end end)
-	subscribeTheme(function() fill.BackgroundColor3 = Theme.Accent end)
-	return fill
+	local function fromX(x)
+		local a = math.clamp((x - track.AbsolutePosition.X) / math.max(track.AbsoluteSize.X, 1), 0, 1)
+		api.set(a, true)
+	end
+	hit.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			fromX(input.Position.X)
+		end
+	end)
+	UIS.InputChanged:Connect(function(input)
+		if not dragging then return end
+		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+			fromX(input.Position.X)
+		end
+	end)
+	UIS.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = false
+		end
+	end)
+	subscribeTheme(function()
+		fill.BackgroundColor3 = Theme.Accent
+		knob.BackgroundColor3 = Theme.Knob
+		track.BackgroundColor3 = Theme.Off
+	end)
+	return api
 end
 
 local rebuildMenuGrid -- forward (defined later)
 function buildSettings()
     local left = new("Frame", { Size = UDim2.new(0.45, -10, 1, -48), Position = UDim2.fromOffset(12, 12), BackgroundColor3 = Theme.Panel, Parent = pages.Settings }, { corner(14), stroke() })
+	left:SetAttribute("CLL_ThemeRole", "panel")
 	local right = new("Frame", { Size = UDim2.new(0.55, -14, 1, -48), Position = UDim2.new(0.45, 10, 0, 12), BackgroundColor3 = Theme.Panel, Parent = pages.Settings }, { corner(14), stroke() })
+	right:SetAttribute("CLL_ThemeRole", "panel")
 
     label({ Text = "INTERFACE", Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(200, 18), Position = UDim2.fromOffset(14, 12), Parent = left })
     local leftScroll = new("ScrollingFrame", { Size = UDim2.new(1, 0, 1, -38), Position = UDim2.fromOffset(0, 34), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 3, Parent = left })
     
     local y = 18
-	-- Menu grid (spaced so nothing overlaps)
-	local gradHolder
+	local PAD = PAD or 14
+	local function section(title)
+		label({ Text = title, Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(240, 16), Position = UDim2.fromOffset(PAD, y), Parent = leftScroll })
+		y += 22
+	end
+
+	-- ========== 1. GRID ==========
+	section("1 · GRID")
 	toggle(leftScroll, y, L("t_grid"), function(v)
 		ST.MenuGridEnabled = v
-		if gradHolder then gradHolder.Visible = v and true or false end
 		if rebuildMenuGrid then pcall(rebuildMenuGrid) end
-	end, false, function() return ST.MenuGridEnabled end, L("d_grid"))
+	end, ST.MenuGridEnabled == true, function() return ST.MenuGridEnabled == true end, L("d_grid"))
 	y += 54
-	gradHolder = new("Frame", {
-		BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 48),
-		Position = UDim2.fromOffset(0, y), Visible = ST.MenuGridEnabled == true, Parent = leftScroll,
-	})
-	toggle(leftScroll, y, "Config toasts", function(v)
-		ST.NotifyConfig = v
-	end, ST.NotifyConfig ~= false, function() return ST.NotifyConfig ~= false end, "Header notifications for save / load / delete / autoload")
-	y += 54
-		label({ Text = "BG Style", TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(140, 18), Position = UDim2.fromOffset(PAD, y), Parent = leftScroll })
+	label({ Text = "Grid Style", TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(140, 18), Position = UDim2.fromOffset(PAD, y), Parent = leftScroll })
 	local styleBtn = new("TextButton", {
 		Text = tostring(ST.MenuBgStyle or "grid"), Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Theme.Text,
 		AutoButtonColor = false, Size = UDim2.new(1, -PAD * 2 - 150, 0, 28),
 		Position = UDim2.fromOffset(PAD + 150, y - 4), BackgroundColor3 = Theme.Row, Parent = leftScroll,
 	}, { corner(8), stroke() })
-	local styles = { "chess", "grid", "waves" }
+	local styles = { "grid", "chess", "waves" }
 	styleBtn.MouseButton1Click:Connect(function()
 		local cur = ST.MenuBgStyle or "grid"
 		local idx = 1
@@ -8189,14 +9158,254 @@ function buildSettings()
 	end)
 	y += 44
 	slider(leftScroll, y, "Grid Speed", 0.1, 5, ST.MenuGridSpeed or 1, 0.1, function(v) ST.MenuGridSpeed = v end, function() return ST.MenuGridSpeed or 1 end)
-	y += 58
+	y += 52
 	slider(leftScroll, y, "Grid Transparency", 0.05, 0.85, ST.MenuGridTransparency or 0.42, 0.02, function(v) ST.MenuGridTransparency = v end, function() return ST.MenuGridTransparency or 0.42 end)
-	y += 58
+	y += 52
 	slider(leftScroll, y, "Grid Rotation", 0, 45, ST.MenuGridRotation or 0, 1, function(v)
 		ST.MenuGridRotation = v
 		if rebuildMenuGrid and ST.MenuGridEnabled then pcall(rebuildMenuGrid) end
 	end, function() return ST.MenuGridRotation or 0 end)
-	y += 58
+	y += 52
+	toggle(leftScroll, y, "Grid under Header", function(v)
+		ST.MenuGridUnderHeader = v
+		if rebuildMenuGrid then pcall(rebuildMenuGrid) end
+	end, ST.MenuGridUnderHeader ~= false, function() return ST.MenuGridUnderHeader ~= false end, "Show grid on header (when header is transparent)")
+	y += 54
+	toggle(leftScroll, y, "Grid under Sidebar", function(v)
+		ST.MenuGridUnderSidebar = v
+		if rebuildMenuGrid then pcall(rebuildMenuGrid) end
+	end, ST.MenuGridUnderSidebar ~= false, function() return ST.MenuGridUnderSidebar ~= false end, "If sidebar has transparency — show grid behind it")
+	y += 54
+
+	-- ========== 2. BACKGROUND ==========
+	section("2 · BACKGROUND")
+	toggle(leftScroll, y, "Menu BG Color", function(v)
+		ST.MenuBgColorEnabled = v
+		if refreshMenuBackground then pcall(refreshMenuBackground) end
+	end, ST.MenuBgColorEnabled == true, function() return ST.MenuBgColorEnabled == true end, "Solid fill under grid")
+	y += 54
+	label({ Text = "BG COLOR", Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(200, 16), Position = UDim2.fromOffset(PAD, y), Parent = leftScroll })
+	y += 22
+	do
+		local bc = ST.MenuBgColor or Color3.fromRGB(14, 14, 20)
+		local br, bgc, bb = bc.R, bc.G, bc.B
+		local prev = new("Frame", { Size = UDim2.fromOffset(28, 72), Position = UDim2.fromOffset(PAD, y), BackgroundColor3 = bc, Parent = leftScroll }, { corner(8), stroke() })
+		local function pushBg()
+			ST.MenuBgColor = Color3.new(br, bgc, bb)
+			prev.BackgroundColor3 = ST.MenuBgColor
+			if menuBgFill then menuBgFill.BackgroundColor3 = ST.MenuBgColor end
+			if refreshMenuBackground then pcall(refreshMenuBackground) end
+		end
+		local rs = makeColorSlider(leftScroll, y, "R", br, function(v) br = v; pushBg() end); y += 32
+		local gs = makeColorSlider(leftScroll, y, "G", bgc, function(v) bgc = v; pushBg() end); y += 32
+		local bs = makeColorSlider(leftScroll, y, "B", bb, function(v) bb = v; pushBg() end); y += 48
+		table.insert(UI_SliderHooks, function()
+			local c = ST.MenuBgColor
+			if typeof(c) ~= "Color3" then return end
+			br, bgc, bb = c.R, c.G, c.B
+			rs.set(br, false); gs.set(bgc, false); bs.set(bb, false)
+			prev.BackgroundColor3 = c
+		end)
+		pushBg()
+	end
+	toggle(leftScroll, y, "BG Gradient", function(v)
+		ST.MenuGradientEnabled = v
+		if refreshMenuBackground then pcall(refreshMenuBackground) end
+	end, ST.MenuGradientEnabled == true, function() return ST.MenuGradientEnabled == true end, "Second color wash on menu background")
+	y += 54
+	slider(leftScroll, y, "BG Grad Angle", 0, 360, ST.MenuGradientRotation or 45, 1, function(v)
+		ST.MenuGradientRotation = v
+		if refreshMenuBackground then pcall(refreshMenuBackground) end
+	end, function() return ST.MenuGradientRotation or 45 end)
+	y += 52
+	label({ Text = "BG GRADIENT COLOR 2", Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(220, 16), Position = UDim2.fromOffset(PAD, y), Parent = leftScroll })
+	y += 22
+	do
+		local gc = ST.MenuGradientColor2 or Color3.fromRGB(40, 20, 70)
+		local gr, gg, gb = gc.R, gc.G, gc.B
+		local prev = new("Frame", { Size = UDim2.fromOffset(28, 72), Position = UDim2.fromOffset(PAD, y), BackgroundColor3 = gc, Parent = leftScroll }, { corner(8), stroke() })
+		local function pushG()
+			ST.MenuGradientColor2 = Color3.new(gr, gg, gb)
+			prev.BackgroundColor3 = ST.MenuGradientColor2
+			if refreshMenuBackground then pcall(refreshMenuBackground) end
+		end
+		local rs = makeColorSlider(leftScroll, y, "R", gr, function(v) gr = v; pushG() end); y += 32
+		local gs = makeColorSlider(leftScroll, y, "G", gg, function(v) gg = v; pushG() end); y += 32
+		local bs = makeColorSlider(leftScroll, y, "B", gb, function(v) gb = v; pushG() end); y += 48
+		table.insert(UI_SliderHooks, function()
+			local c = ST.MenuGradientColor2
+			if typeof(c) ~= "Color3" then return end
+			gr, gg, gb = c.R, c.G, c.B
+			rs.set(gr, false); gs.set(gg, false); bs.set(gb, false)
+			prev.BackgroundColor3 = c
+		end)
+		pushG()
+	end
+
+	-- ========== 3. PANELS ==========
+	section("3 · PANELS")
+	toggle(leftScroll, y, "Panel Accent Tint", function(v)
+		ST.MenuPanelAccentEnabled = v
+		if applyMenuPanelTransparency then pcall(applyMenuPanelTransparency) end
+	end, ST.MenuPanelAccentEnabled == true, function() return ST.MenuPanelAccentEnabled == true end, "Tint sidebar / panels toward accent")
+	y += 54
+	slider(leftScroll, y, "Accent Strength", 0.02, 0.55, ST.MenuPanelAccentStrength or 0.14, 0.01, function(v)
+		ST.MenuPanelAccentStrength = v
+		if applyMenuPanelTransparency then pcall(applyMenuPanelTransparency) end
+	end, function() return ST.MenuPanelAccentStrength or 0.14 end)
+	y += 52
+	toggle(leftScroll, y, "Panel Gradient", function(v)
+		ST.MenuPanelGradientEnabled = v
+		if applyMenuPanelTransparency then pcall(applyMenuPanelTransparency) end
+	end, ST.MenuPanelGradientEnabled == true, function() return ST.MenuPanelGradientEnabled == true end, "Custom 2-color gradient on panels")
+	y += 54
+	slider(leftScroll, y, "Panel Grad Angle", 0, 360, ST.MenuPanelGradientRotation or 90, 1, function(v)
+		ST.MenuPanelGradientRotation = v
+		if applyMenuPanelTransparency then pcall(applyMenuPanelTransparency) end
+	end, function() return ST.MenuPanelGradientRotation or 90 end)
+	y += 52
+	label({ Text = "PANEL GRAD COLOR 1", Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(220, 16), Position = UDim2.fromOffset(PAD, y), Parent = leftScroll })
+	y += 22
+	do
+		local gc = ST.MenuPanelGradColor1 or Color3.fromRGB(24, 26, 36)
+		local gr, gg, gb = gc.R, gc.G, gc.B
+		local prev = new("Frame", { Size = UDim2.fromOffset(28, 72), Position = UDim2.fromOffset(PAD, y), BackgroundColor3 = gc, Parent = leftScroll }, { corner(8), stroke() })
+		local function push()
+			ST.MenuPanelGradColor1 = Color3.new(gr, gg, gb)
+			prev.BackgroundColor3 = ST.MenuPanelGradColor1
+			if applyMenuPanelTransparency then pcall(applyMenuPanelTransparency) end
+		end
+		local rs = makeColorSlider(leftScroll, y, "R", gr, function(v) gr = v; push() end); y += 32
+		local gs = makeColorSlider(leftScroll, y, "G", gg, function(v) gg = v; push() end); y += 32
+		local bs = makeColorSlider(leftScroll, y, "B", gb, function(v) gb = v; push() end); y += 48
+		table.insert(UI_SliderHooks, function()
+			local c = ST.MenuPanelGradColor1
+			if typeof(c) ~= "Color3" then return end
+			gr, gg, gb = c.R, c.G, c.B
+			rs.set(gr, false); gs.set(gg, false); bs.set(gb, false)
+			prev.BackgroundColor3 = c
+		end)
+		push()
+	end
+	label({ Text = "PANEL GRAD COLOR 2", Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(220, 16), Position = UDim2.fromOffset(PAD, y), Parent = leftScroll })
+	y += 22
+	do
+		local gc = ST.MenuPanelGradColor2 or Color3.fromRGB(55, 90, 180)
+		local gr, gg, gb = gc.R, gc.G, gc.B
+		local prev = new("Frame", { Size = UDim2.fromOffset(28, 72), Position = UDim2.fromOffset(PAD, y), BackgroundColor3 = gc, Parent = leftScroll }, { corner(8), stroke() })
+		local function push()
+			ST.MenuPanelGradColor2 = Color3.new(gr, gg, gb)
+			prev.BackgroundColor3 = ST.MenuPanelGradColor2
+			if applyMenuPanelTransparency then pcall(applyMenuPanelTransparency) end
+		end
+		local rs = makeColorSlider(leftScroll, y, "R", gr, function(v) gr = v; push() end); y += 32
+		local gs = makeColorSlider(leftScroll, y, "G", gg, function(v) gg = v; push() end); y += 32
+		local bs = makeColorSlider(leftScroll, y, "B", gb, function(v) gb = v; push() end); y += 48
+		table.insert(UI_SliderHooks, function()
+			local c = ST.MenuPanelGradColor2
+			if typeof(c) ~= "Color3" then return end
+			gr, gg, gb = c.R, c.G, c.B
+			rs.set(gr, false); gs.set(gg, false); bs.set(gb, false)
+			prev.BackgroundColor3 = c
+		end)
+		push()
+	end
+
+	-- Frame / border stroke gradient
+	toggle(leftScroll, y, "Frame Stroke Gradient", function(v)
+		ST.MenuFrameStrokeGradEnabled = v
+		if applyMenuFrameStrokeGradients then pcall(applyMenuFrameStrokeGradients) end
+		if applyMenuPanelTransparency then pcall(applyMenuPanelTransparency) end
+	end, ST.MenuFrameStrokeGradEnabled == true, function() return ST.MenuFrameStrokeGradEnabled == true end, "Gradient on UI borders (UIStroke frames)")
+	y += 54
+	slider(leftScroll, y, "Stroke Strength", 0.1, 1, ST.MenuFrameStrokeGradStrength or 0.85, 0.05, function(v)
+		ST.MenuFrameStrokeGradStrength = v
+		if applyMenuFrameStrokeGradients then pcall(applyMenuFrameStrokeGradients) end
+	end, function() return ST.MenuFrameStrokeGradStrength or 0.85 end)
+	y += 52
+	slider(leftScroll, y, "UI Stroke Speed", 0, 2.5, ST.MenuFrameStrokeLiquidSpeed or 0.55, 0.05, function(v)
+		ST.MenuFrameStrokeLiquidSpeed = v
+	end, function() return ST.MenuFrameStrokeLiquidSpeed or 0.55 end)
+	y += 52
+	slider(leftScroll, y, "Stroke Grad Angle", 0, 360, ST.MenuFrameStrokeGradRotation or 45, 1, function(v)
+		ST.MenuFrameStrokeGradRotation = v
+		if applyMenuFrameStrokeGradients then pcall(applyMenuFrameStrokeGradients) end
+	end, function() return ST.MenuFrameStrokeGradRotation or 45 end)
+	y += 52
+	label({ Text = "STROKE GRAD COLOR 1", Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(220, 16), Position = UDim2.fromOffset(PAD, y), Parent = leftScroll })
+	y += 22
+	do
+		local gc = ST.MenuFrameStrokeGradColor1 or Color3.fromRGB(55, 120, 255)
+		local gr, gg, gb = gc.R, gc.G, gc.B
+		local prev = new("Frame", { Size = UDim2.fromOffset(28, 72), Position = UDim2.fromOffset(PAD, y), BackgroundColor3 = gc, Parent = leftScroll }, { corner(8), stroke() })
+		local function push()
+			ST.MenuFrameStrokeGradColor1 = Color3.new(gr, gg, gb)
+			prev.BackgroundColor3 = ST.MenuFrameStrokeGradColor1
+			if applyMenuFrameStrokeGradients then pcall(applyMenuFrameStrokeGradients) end
+		end
+		local rs = makeColorSlider(leftScroll, y, "R", gr, function(v) gr = v; push() end); y += 32
+		local gs = makeColorSlider(leftScroll, y, "G", gg, function(v) gg = v; push() end); y += 32
+		local bs = makeColorSlider(leftScroll, y, "B", gb, function(v) gb = v; push() end); y += 48
+		table.insert(UI_SliderHooks, function()
+			local c = ST.MenuFrameStrokeGradColor1
+			if typeof(c) ~= "Color3" then return end
+			gr, gg, gb = c.R, c.G, c.B
+			rs.set(gr, false); gs.set(gg, false); bs.set(gb, false)
+			prev.BackgroundColor3 = c
+		end)
+		push()
+	end
+	label({ Text = "STROKE GRAD COLOR 2", Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(220, 16), Position = UDim2.fromOffset(PAD, y), Parent = leftScroll })
+	y += 22
+	do
+		local gc = ST.MenuFrameStrokeGradColor2 or Color3.fromRGB(180, 80, 255)
+		local gr, gg, gb = gc.R, gc.G, gc.B
+		local prev = new("Frame", { Size = UDim2.fromOffset(28, 72), Position = UDim2.fromOffset(PAD, y), BackgroundColor3 = gc, Parent = leftScroll }, { corner(8), stroke() })
+		local function push()
+			ST.MenuFrameStrokeGradColor2 = Color3.new(gr, gg, gb)
+			prev.BackgroundColor3 = ST.MenuFrameStrokeGradColor2
+			if applyMenuFrameStrokeGradients then pcall(applyMenuFrameStrokeGradients) end
+		end
+		local rs = makeColorSlider(leftScroll, y, "R", gr, function(v) gr = v; push() end); y += 32
+		local gs = makeColorSlider(leftScroll, y, "G", gg, function(v) gg = v; push() end); y += 32
+		local bs = makeColorSlider(leftScroll, y, "B", gb, function(v) gb = v; push() end); y += 48
+		table.insert(UI_SliderHooks, function()
+			local c = ST.MenuFrameStrokeGradColor2
+			if typeof(c) ~= "Color3" then return end
+			gr, gg, gb = c.R, c.G, c.B
+			rs.set(gr, false); gs.set(gg, false); bs.set(gb, false)
+			prev.BackgroundColor3 = c
+		end)
+		push()
+	end
+
+	label({ Text = "PANEL TRANSPARENCY", Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(220, 16), Position = UDim2.fromOffset(PAD, y), Parent = leftScroll })
+	y += 22
+	slider(leftScroll, y, "Sidebar", 0, 1, ST.MenuSidebarTransparency or 0, 0.01, function(v)
+		ST.MenuSidebarTransparency = v
+		if applyMenuPanelTransparency then pcall(applyMenuPanelTransparency) end
+		if rebuildMenuGrid then pcall(rebuildMenuGrid) end
+	end, function() return ST.MenuSidebarTransparency or 0 end)
+	y += 52
+	slider(leftScroll, y, "Content", 0, 1, ST.MenuContentTransparency or 1, 0.01, function(v)
+		ST.MenuContentTransparency = v
+		if applyMenuPanelTransparency then pcall(applyMenuPanelTransparency) end
+	end, function() return ST.MenuContentTransparency or 1 end)
+	y += 52
+	slider(leftScroll, y, "Header", 0, 1, ST.MenuHeaderTransparency or 1, 0.01, function(v)
+		ST.MenuHeaderTransparency = v
+		if applyMenuPanelTransparency then pcall(applyMenuPanelTransparency) end
+		if rebuildMenuGrid then pcall(rebuildMenuGrid) end
+	end, function() return ST.MenuHeaderTransparency or 1 end)
+	y += 52
+
+	-- ========== 4. MISC ==========
+	section("4 · MISC")
+	toggle(leftScroll, y, "Config toasts", function(v)
+		ST.NotifyConfig = v
+	end, ST.NotifyConfig ~= false, function() return ST.NotifyConfig ~= false end, "Header notifications for save / load / delete / autoload")
+	y += 54
+
 	label({ Text = "Accent HSV", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(140, 18), Position = UDim2.fromOffset(PAD, y), Parent = leftScroll })
 	local accentPrev = new("Frame", {
 		Size = UDim2.fromOffset(36, 18), Position = UDim2.new(1, -PAD - 36, 0, y),
@@ -8267,9 +9476,9 @@ function buildSettings()
 		end
 	end)
 	y += 56
-	toggle(leftScroll, y, L("t_wm"), function(v) ST.WatermarkMainVisible = v; if watermarkMain then watermarkMain.Visible = v end end, true, function() return ST.WatermarkMainVisible end, L("d_wm")); y += 48
-	toggle(leftScroll, y, L("t_wm_binds"), function(v) ST.WatermarkBindsVisible = v; watermarkBinds.Visible = v end, true, function() return ST.WatermarkBindsVisible end, L("d_wm_binds")); y += 48
-	toggle(leftScroll, y, L("t_wm_world"), function(v) ST.WatermarkWorldVisible = v; watermarkWorld.Visible = v end, true, function() return ST.WatermarkWorldVisible end, L("d_wm_world")); y += 54
+	toggle(leftScroll, y, L("t_wm"), function(v) ST.WatermarkMainVisible = v; if watermarkMain then watermarkMain.Visible = v end end, false, function() return ST.WatermarkMainVisible == true end, L("d_wm")); y += 48
+	toggle(leftScroll, y, L("t_wm_binds"), function(v) ST.WatermarkBindsVisible = v; if watermarkBinds then watermarkBinds.Visible = v end end, false, function() return ST.WatermarkBindsVisible == true end, L("d_wm_binds")); y += 48
+	toggle(leftScroll, y, L("t_wm_world"), function(v) ST.WatermarkWorldVisible = v; if watermarkWorld then watermarkWorld.Visible = v end end, false, function() return ST.WatermarkWorldVisible == true end, L("d_wm_world")); y += 54
 	
 	local animLbl = label({ Text = "UI Animation: " .. tostring(AnimName), TextSize = 13, Size = UDim2.new(1, -40, 0, 20), Position = UDim2.fromOffset(PAD, y), Parent = leftScroll }); y += 25
 	local animBtn = new("TextButton", { Text = "Cycle preset", Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Theme.Text, Size = UDim2.fromOffset(120, 28), Position = UDim2.fromOffset(PAD, y), BackgroundColor3 = Theme.Row, AutoButtonColor = false, Parent = leftScroll }, { corner(8), stroke() }); y += 48
@@ -8309,7 +9518,7 @@ function buildSettings()
 	makeColorSlider(leftScroll, y, "G", hg, function(v, fill) hg = v; pushHat(); if fill then fill.BackgroundColor3 = Color3.new(0,hg,0) end end); y += 25
 	makeColorSlider(leftScroll, y, "B", hb, function(v, fill) hb = v; pushHat(); if fill then fill.BackgroundColor3 = Color3.new(0,0,hb) end end); y += 40
 
-    leftScroll.CanvasSize = UDim2.fromOffset(0, 1100)
+    leftScroll.CanvasSize = UDim2.fromOffset(0, 2400)
 	y += 20
 	local rejoinBtn = new("TextButton", { Text = "Rejoin", Size = UDim2.new(1, -40, 0, 40), Position = UDim2.fromOffset(20, y), BackgroundColor3 = Theme.Row, Font = Enum.Font.GothamMedium, TextSize = 14, TextColor3 = Theme.Text, AutoButtonColor = false, Parent = leftScroll }, { corner(10), stroke() })
 	rejoinBtn.MouseButton1Click:Connect(function() game:GetService("TeleportService"):Teleport(game.PlaceId, LocalPlayer) end)
@@ -8338,7 +9547,7 @@ function buildSettings()
 		if updateMenuMusic then pcall(updateMenuMusic) end
 	end, function() return ST.MenuMusicVolume or 0.35 end)
 	y = eggY + 48 + (ST.MenuMusicEnabled and 60 or 0)
-	leftScroll.CanvasSize = UDim2.fromOffset(0, math.max(y + 40, 900))
+	leftScroll.CanvasSize = UDim2.fromOffset(0, math.max(y + 40, 1600))
 	unhookBtn.MouseButton1Click:Connect(function()
 		if ST._unloading then return end
 		ST._unloading = true
@@ -8379,7 +9588,7 @@ function buildSettings()
 			while os.clock() < hardDeadline and false do task.wait(0.05) end
 		end)
 		ST.isUnloaded = true
-	pcall(MenuCursor_Set, false)
+	pcall(function() local mc=_G.CLL_MenuCursor; if mc and mc.Set then mc.Set(false) end end)
 		pcall(function() if SetLocalInvis then SetLocalInvis(false) end end)
 		pcall(function() if LocalInvisCleanup then LocalInvisCleanup() end end)
 		pcall(function()
@@ -8556,7 +9765,8 @@ pcall(function() if watermarkMain then watermarkMain:Destroy() end end)
 		pcall(function()
 			RunService:UnbindFromRenderStep("CLL_AntiShake")
 		end)
-		if oldNamecall then pcall(function() hookmetamethod(game, "__namecall", oldNamecall) end) end
+		pcall(function() if uninstallNamecallHook then uninstallNamecallHook() end end)
+		pcall(function() if uninstallIndexHook then uninstallIndexHook() end end)
 		pcall(function() gui:Destroy() end)
 	end)
 
@@ -8829,7 +10039,7 @@ pcall(function() if watermarkMain then watermarkMain:Destroy() end end)
 				fStr = ST.KillFxFlash_Strength, fLife = ST.KillFxFlash_Life,
 			},
 			killBeam = ST.KillBeamEnabled ~= false,
-			killEffectStyle = ST.KillEffectStyle or "All",
+			killEffectStyle = ST.KillEffectStyle or "Highlight",
 			friends = (function()
 				local a = {}
 				for id, name in pairs(FriendsList) do
@@ -8854,6 +10064,46 @@ pcall(function() if watermarkMain then watermarkMain:Destroy() end end)
 			tracerColorSelf = colorToArr(ST.ColorSelf),
 			tracerColorOthers = colorToArr(ST.ColorOthers),
 			tracerColorFriends = colorToArr(ST.ColorFriends),
+			menuLook = {
+				bgOn = ST.MenuBgColorEnabled == true,
+				bg = colorToArr(ST.MenuBgColor),
+				gradOn = ST.MenuGradientEnabled == true,
+				grad = colorToArr(ST.MenuGradientColor2),
+				gradRot = ST.MenuGradientRotation,
+				panelAccent = ST.MenuPanelAccentEnabled == true,
+				panelAccentStr = ST.MenuPanelAccentStrength,
+				panelGrad = ST.MenuPanelGradientEnabled == true,
+				panelGradRot = ST.MenuPanelGradientRotation,
+				panelGradC1 = colorToArr(ST.MenuPanelGradColor1),
+				panelGradC2 = colorToArr(ST.MenuPanelGradColor2),
+				strokeGradOn = ST.MenuFrameStrokeGradEnabled == true,
+				strokeGradStr = ST.MenuFrameStrokeGradStrength,
+				strokeGradRot = ST.MenuFrameStrokeGradRotation,
+				strokeLiqSpd = ST.MenuFrameStrokeLiquidSpeed,
+				strokeGradC1 = colorToArr(ST.MenuFrameStrokeGradColor1),
+				strokeGradC2 = colorToArr(ST.MenuFrameStrokeGradColor2),
+				gridUnderH = ST.MenuGridUnderHeader ~= false,
+				gridUnderS = ST.MenuGridUnderSidebar ~= false,
+				grid = ST.MenuGridEnabled == true,
+				gridStyle = ST.MenuBgStyle,
+				gridSpeed = ST.MenuGridSpeed,
+				gridTr = ST.MenuGridTransparency,
+				gridRot = ST.MenuGridRotation,
+				gridCol = colorToArr(ST.MenuGridColor),
+				sideA = ST.MenuSidebarTransparency,
+				contentA = ST.MenuContentTransparency,
+				headerA = ST.MenuHeaderTransparency,
+				dmgOn = ST.DamageNumbersEnabled == true,
+				dmgScale = ST.DamageNumbersScale,
+				dmgDur = ST.DamageNumbersDuration,
+				dmgBounce = ST.DamageNumbersBounce,
+				dmgCol = colorToArr(ST.DamageNumbersColor),
+				dmgHead = colorToArr(ST.DamageNumbersHeadColor),
+				uiOpacity = ST.UIOpacity,
+				accentH = ST.AccentH,
+				accentS = ST.AccentS,
+				accentV = ST.AccentV,
+			},
 		}
 	end
 
@@ -8911,7 +10161,7 @@ function applyConfig(data)
 		if data.healH then ST.HealFlyHeight = data.healH end
 		if data.ignoreFriends ~= nil then ST.SUK_IgnoreFriends = data.ignoreFriends end
 		if data.npcs ~= nil then ST.SUK_TargetNPCs = data.npcs end
-		if data.silent ~= nil then ST.SilentAimEnabled = data.silent end
+		if data.silent ~= nil then ST.SilentAimEnabled = data.silent end; pcall(function() if CLL_RefreshMetaHooks then CLL_RefreshMetaHooks() end end)
 		if data.fov then ST.SilentAimFOV = data.fov end
 		-- never auto-start SUK from config (freezes / FPS); user toggles manually
 		-- if data.suk ~= nil then ST.isMultiSuk = data.suk end
@@ -9016,6 +10266,53 @@ function applyConfig(data)
 				HandTrailParts = {}
 			end
 		end)
+		if type(data.menuLook) == "table" then
+			local m = data.menuLook
+			local function col(key, stkey)
+				local c = arrToColor(m[key])
+				if c then ST[stkey] = c end
+			end
+			if m.bgOn ~= nil then ST.MenuBgColorEnabled = m.bgOn and true or false end
+			col("bg", "MenuBgColor")
+			if m.gradOn ~= nil then ST.MenuGradientEnabled = m.gradOn and true or false end
+			col("grad", "MenuGradientColor2")
+			if type(m.gradRot) == "number" then ST.MenuGradientRotation = m.gradRot end
+			if m.panelAccent ~= nil then ST.MenuPanelAccentEnabled = m.panelAccent and true or false end
+			if type(m.panelAccentStr) == "number" then ST.MenuPanelAccentStrength = m.panelAccentStr end
+			if m.panelGrad ~= nil then ST.MenuPanelGradientEnabled = m.panelGrad and true or false end
+			if type(m.panelGradRot) == "number" then ST.MenuPanelGradientRotation = m.panelGradRot end
+			col("panelGradC1", "MenuPanelGradColor1")
+			col("panelGradC2", "MenuPanelGradColor2")
+			if m.strokeGradOn ~= nil then ST.MenuFrameStrokeGradEnabled = m.strokeGradOn and true or false end
+			if type(m.strokeGradStr) == "number" then ST.MenuFrameStrokeGradStrength = m.strokeGradStr end
+			if type(m.strokeGradRot) == "number" then ST.MenuFrameStrokeGradRotation = m.strokeGradRot end
+			if type(m.strokeLiqSpd) == "number" then ST.MenuFrameStrokeLiquidSpeed = m.strokeLiqSpd end
+			col("strokeGradC1", "MenuFrameStrokeGradColor1")
+			col("strokeGradC2", "MenuFrameStrokeGradColor2")
+			if m.gridUnderH ~= nil then ST.MenuGridUnderHeader = m.gridUnderH and true or false end
+			if m.gridUnderS ~= nil then ST.MenuGridUnderSidebar = m.gridUnderS and true or false end
+			if m.grid ~= nil then ST.MenuGridEnabled = m.grid and true or false end
+			if type(m.gridStyle) == "string" then ST.MenuBgStyle = m.gridStyle end
+			if type(m.gridSpeed) == "number" then ST.MenuGridSpeed = m.gridSpeed end
+			if type(m.gridTr) == "number" then ST.MenuGridTransparency = m.gridTr end
+			if type(m.gridRot) == "number" then ST.MenuGridRotation = m.gridRot end
+			col("gridCol", "MenuGridColor")
+			if type(m.sideA) == "number" then ST.MenuSidebarTransparency = m.sideA end
+			if type(m.contentA) == "number" then ST.MenuContentTransparency = m.contentA end
+			if type(m.headerA) == "number" then ST.MenuHeaderTransparency = m.headerA end
+			if m.dmgOn ~= nil then ST.DamageNumbersEnabled = m.dmgOn and true or false end
+			if type(m.dmgScale) == "number" then ST.DamageNumbersScale = m.dmgScale end
+			if type(m.dmgDur) == "number" then ST.DamageNumbersDuration = m.dmgDur end
+			if type(m.dmgBounce) == "number" then ST.DamageNumbersBounce = m.dmgBounce end
+			col("dmgCol", "DamageNumbersColor")
+			col("dmgHead", "DamageNumbersHeadColor")
+			if type(m.uiOpacity) == "number" then ST.UIOpacity = m.uiOpacity end
+			if type(m.accentH) == "number" then ST.AccentH = m.accentH end
+			if type(m.accentS) == "number" then ST.AccentS = m.accentS end
+			if type(m.accentV) == "number" then ST.AccentV = m.accentV end
+		end
+		pcall(function() if refreshMenuBackground then refreshMenuBackground() end end)
+		pcall(function() if applyMenuPanelTransparency then applyMenuPanelTransparency() end end)
 		pcall(function() if rebuildMenuGrid then rebuildMenuGrid() end end)
 		pcall(function()
 			for _, fn in ipairs(UI_SyncHooks or {}) do pcall(fn) end
@@ -9156,9 +10453,9 @@ function applyConfig(data)
 				window.Visible = true
 			end
 			if animFactor then animFactor.Value = 1 end
-			if typeof(isOpen) ~= "nil" then
+			if true then -- menu open state via _G
 				-- ensure state matches visible menu
-				isOpen = true
+				_G.CLL_MenuIsOpen = true
 			end
 		end)
 		-- ONE deferred UI pass (was called 2–3× per load → hitch / dead input)
@@ -9175,9 +10472,9 @@ function applyConfig(data)
 				if refreshAllBindLabels then refreshAllBindLabels() end
 			end)
 			pcall(function()
-				if watermarkMain then watermarkMain.Visible = ST.WatermarkMainVisible ~= false end
-				if watermarkBinds then watermarkBinds.Visible = ST.WatermarkBindsVisible ~= false end
-				if watermarkWorld then watermarkWorld.Visible = ST.WatermarkWorldVisible ~= false end			end)
+				if watermarkMain then watermarkMain.Visible = ST.WatermarkMainVisible == true end
+				if watermarkBinds then watermarkBinds.Visible = ST.WatermarkBindsVisible == true end
+				if watermarkWorld then watermarkWorld.Visible = ST.WatermarkWorldVisible == true end			end)
 			-- grid: restore from config if user had it on — do NOT force off
 			pcall(function()
 				if rebuildMenuGrid then rebuildMenuGrid() end
@@ -9551,6 +10848,11 @@ _G.CLL_LogEvent = CLL_LogEvent
 -- moved to end of boot
 
 buildCombat(); buildTarget(); buildKeybinds(); buildVR(); buildSettings(); buildProfile()
+task.defer(function()
+	task.wait(0.05)
+	pcall(function() if applyMenuPanelTransparency then applyMenuPanelTransparency() end end)
+	pcall(function() if refreshMenuBackground then refreshMenuBackground() end end)
+end)
 
 -- Movement
 buildFeaturePage(pages.Movement, "MOVEMENT", {
@@ -9609,6 +10911,17 @@ buildFeaturePage(pages.Effects, "EFFECTS", {
 		detailColor(d, 7, "Friends color", function() return ST.ColorFriends or Color3.fromRGB(85, 255, 127) end, function(c) ST.ColorFriends = c end)
 	end },
 	{ name = "Aim Visualizer", nameKey = "t_aimvis", descKey = "d_aimvis", initial = true, getState = function() return ST.TrueCrosshairEnabled end, onToggle = function(v) ST.TrueCrosshairEnabled = v; if aimDot then aimDot.Visible = v end; if aimRing then aimRing.Visible = v end end, buildDetail = nil },
+	{ name = "Damage Numbers", initial = true, getState = function() return ST.DamageNumbersEnabled end, onToggle = function(v)
+		ST.DamageNumbersEnabled = v
+	end, buildDetail = function(d)
+		detailSlider(d, 1, "Scale", 0.5, 2.5, ST.DamageNumbersScale or 1, 0.05, function(v) ST.DamageNumbersScale = v end)
+		detailSlider(d, 2, "Duration", 0.3, 2.5, ST.DamageNumbersDuration or 0.95, 0.05, function(v) ST.DamageNumbersDuration = v end)
+		detailSlider(d, 3, "Bounce", 0.5, 2.5, ST.DamageNumbersBounce or 1.15, 0.05, function(v) ST.DamageNumbersBounce = v end)
+		detailSlider(d, 4, "Max Distance", 50, 800, ST.DamageNumbersMaxDist or 450, 10, function(v) ST.DamageNumbersMaxDist = v end)
+		detailToggle(d, 5, "Outline", ST.DamageNumbersOutline ~= false, function(v) ST.DamageNumbersOutline = v end)
+		detailColor(d, 6, "Body Color", function() return ST.DamageNumbersColor end, function(c) ST.DamageNumbersColor = c end)
+		detailColor(d, 7, "Head/Big Color", function() return ST.DamageNumbersHeadColor end, function(c) ST.DamageNumbersHeadColor = c end)
+	end },
 	{ name = "Kill Highlight", nameKey = "t_killhl", descKey = "d_killhl", initial = true, getState = function() return ST.KillHighlightEnabled end, onToggle = function(v) ST.KillHighlightEnabled = v end, buildDetail = function(d)
 		local o = 1
 		detailColor(d, o, "Color", function() return ST.KillHighlightColor end, function(c) ST.KillHighlightColor = c end); o += 1
@@ -9617,18 +10930,18 @@ buildFeaturePage(pages.Effects, "EFFECTS", {
 		detailSlider(d, o, "Core light range", 4, 50, ST.KillFxLightRange or 18, 1, function(v) ST.KillFxLightRange = v end); o += 1
 		detailSlider(d, o, "HL hold (sec)", 0.1, 2, ST.KillHighlightDuration or 0.55, 0.05, function(v) ST.KillHighlightDuration = v end); o += 1
 		detailSlider(d, o, "HL fade (sec)", 0.05, 2, ST.KillHighlightFade or 0.65, 0.05, function(v) ST.KillHighlightFade = v end); o += 1
-		detailToggle(d, o, "Highlight", ST.KillFxHighlight ~= false, function(v) ST.KillFxHighlight = v end); o += 1
+		detailToggle(d, o, "Highlight", ST.KillFxHighlight == true, function(v) ST.KillFxHighlight = v end); o += 1
 		detailSlider(d, o, "HL fill density", 0.05, 0.95, ST.KillFxHL_Fill or 0.55, 0.05, function(v) ST.KillFxHL_Fill = v end); o += 1
 		detailSlider(d, o, "HL outline", 0, 0.9, ST.KillFxHL_Outline or 0.05, 0.05, function(v) ST.KillFxHL_Outline = v end); o += 1
-		detailToggle(d, o, "Sky pillar", ST.KillFxPillar ~= false, function(v) ST.KillFxPillar = v; ST.KillBeamEnabled = v end); o += 1
+		detailToggle(d, o, "Sky pillar", ST.KillFxPillar == true, function(v) ST.KillFxPillar = v; ST.KillBeamEnabled = v end); o += 1
 		detailSlider(d, o, "Pillar height", 20, 180, ST.KillFxPillar_Height or 90, 5, function(v) ST.KillFxPillar_Height = v end); o += 1
 		detailSlider(d, o, "Pillar width", 0.3, 3, ST.KillFxPillar_Width or 1, 0.05, function(v) ST.KillFxPillar_Width = v end); o += 1
 		detailSlider(d, o, "Pillar embers", 0, 3, ST.KillFxPillar_Light or 1, 0.1, function(v) ST.KillFxPillar_Light = v end); o += 1
-		detailToggle(d, o, "Sparks / burst", ST.KillFxBurst ~= false, function(v) ST.KillFxBurst = v end); o += 1
+		detailToggle(d, o, "Sparks / burst", ST.KillFxBurst == true, function(v) ST.KillFxBurst = v end); o += 1
 		detailSlider(d, o, "Burst amount", 0.3, 3, ST.KillFxBurst_Count or 1, 0.1, function(v) ST.KillFxBurst_Count = v end); o += 1
 		detailSlider(d, o, "Burst speed", 0.3, 3, ST.KillFxBurst_Speed or 1, 0.1, function(v) ST.KillFxBurst_Speed = v end); o += 1
 		detailSlider(d, o, "Burst smoke", 0, 3, ST.KillFxBurst_Smoke or 1, 0.1, function(v) ST.KillFxBurst_Smoke = v end); o += 1
-		detailToggle(d, o, "Shockwave", ST.KillFxShock ~= false, function(v) ST.KillFxShock = v end); o += 1
+		detailToggle(d, o, "Shockwave", ST.KillFxShock == true, function(v) ST.KillFxShock = v end); o += 1
 		detailSlider(d, o, "Shock radius", 0.4, 1.8, ST.KillFxShock_Radius or 1, 0.05, function(v) ST.KillFxShock_Radius = v end); o += 1
 		detailSlider(d, o, "Shock life", 0.15, 1.5, ST.KillFxShock_Life or 0.55, 0.05, function(v) ST.KillFxShock_Life = v end); o += 1
 		detailToggle(d, o, "Energy shards", ST.KillFxShards == true, function(v) ST.KillFxShards = v end); o += 1
@@ -9661,7 +10974,7 @@ buildFeaturePage(pages.Effects, "EFFECTS", {
 		})
 	end },
 	{ name = "Hit Sounds", initial = false, getState = function() return ST.HitSoundEnabled end, onToggle = function(v)
-		ST.HitSoundEnabled = v
+		ST.HitSoundEnabled = v; pcall(function() if CLL_RefreshMetaHooks then CLL_RefreshMetaHooks() end end)
 	end, buildDetail = function(d)
 		detailSlider(d, 1, "Volume", 0, 2, ST.HitSoundVolume or 0.9, 0.05, function(v) ST.HitSoundVolume = v end)
 		detailToggle(d, 2, "Slot 1 enabled", ST.HitSoundSlot1On ~= false, function(v) ST.HitSoundSlot1On = v end)
@@ -9706,7 +11019,7 @@ buildFeaturePage(pages.Effects, "EFFECTS", {
 			if ST.HandTrailsEnabled and LocalPlayer.Character then pcall(attachHandTrails, LocalPlayer.Character) end
 		end)
 	end },
-	{ name = "Anti Flash", nameKey = "t_antiflash", descKey = "d_antiflash", initial = true, onToggle = function(v) ST.AntiFlashEnabled = v end, buildDetail = function(d)
+	{ name = "Anti Flash", nameKey = "t_antiflash", descKey = "d_antiflash", initial = false, getState = function() return ST.AntiFlashEnabled end, onToggle = function(v) ST.AntiFlashEnabled = v; pcall(function() if CLL_RefreshMetaHooks then CLL_RefreshMetaHooks() end end) end, buildDetail = function(d)
 		detailToggle(d, 1, "Block kill highlight", ST.AntiFlashBlockKill, function(v) ST.AntiFlashBlockKill = v end)
 		detailToggle(d, 2, "Block flashbang", ST.AntiFlashBlockBang, function(v) ST.AntiFlashBlockBang = v end)
 	end },
@@ -9799,6 +11112,7 @@ end
 -- Watermarks
 
 -- ==================== MENU GRID BACKGROUND ====================
+local function CLL_InitMenuGrid()
 local menuGridFolder = nil
 local menuGridConn = nil
 rebuildMenuGrid = function()
@@ -9808,16 +11122,53 @@ rebuildMenuGrid = function()
 		if menuGridConn then menuGridConn:Disconnect(); menuGridConn = nil end
 		if not ST.MenuGridEnabled or not window or not window.Parent then return end
 
+		-- full-window grid (header + content + under transparent sidebar)
+		local host = window
 		local folder = Instance.new("Frame")
 		folder.Name = "CLL_MenuGrid"
 		folder.BackgroundTransparency = 1
 		folder.Size = UDim2.fromScale(1, 1)
 		folder.ClipsDescendants = true
 		folder.ZIndex = 0
-		folder.Parent = window
+		folder.Parent = host
 		menuGridFolder = folder
+		pcall(function()
+			if menuBgFill then menuBgFill.ZIndex = 0 end
+			folder.ZIndex = 0
+			local sb = UIRefs and UIRefs.sidebar
+			local hd = UIRefs and UIRefs.header
+			local cf = UIRefs and UIRefs.contentFrame
+			if sb then sb.ZIndex = 5 end
+			if hd then hd.ZIndex = 5 end
+			if cf then cf.ZIndex = 2 end
+			-- optional masks: block grid under opaque panels when toggles off
+			local function setMask(parent, name, on)
+				if not parent then return end
+				local m = parent:FindFirstChild(name)
+				if on then
+					if m then m:Destroy() end
+					return
+				end
+				if not m then
+					m = Instance.new("Frame")
+					m.Name = name
+					m.BorderSizePixel = 0
+					m.Size = UDim2.fromScale(1, 1)
+					m.ZIndex = 0
+					m.Parent = parent
+				end
+				m.BackgroundColor3 = parent.BackgroundColor3
+				m.BackgroundTransparency = 0
+			end
+			-- when under-header/sidebar is ON, no mask (transparency reveals grid)
+			setMask(hd, "CLL_GridMask", ST.MenuGridUnderHeader ~= false)
+			setMask(sb, "CLL_GridMask", ST.MenuGridUnderSidebar ~= false)
+		end)
 
 		local style = ST.MenuBgStyle or "grid"
+		local function applySpotlight(color, baseTr, nx, ny)
+			return color, baseTr
+		end
 		local col = ST.MenuGridColor or Theme.Accent or Color3.fromRGB(80, 140, 255)
 		local tr = math.clamp(ST.MenuGridTransparency or 0.42, 0.05, 0.85)
 		local spacing = 28
@@ -9857,8 +11208,11 @@ rebuildMenuGrid = function()
 					wvd.f.Rotation = 0
 					wvd.f.Position = UDim2.fromOffset(-40 + math.sin(phase * 0.45) * 14, y)
 					wvd.f.Size = UDim2.fromOffset(w, 3)
-					wvd.f.BackgroundColor3 = c2
-					wvd.f.BackgroundTransparency = tr2
+					local nx = 0.5
+					local ny = math.clamp((wvd.f.Position.Y.Offset + 30) / math.max(window.AbsoluteSize.Y, 1), 0, 1)
+					local cc, tt = applySpotlight(c2, tr2, nx, ny)
+					wvd.f.BackgroundColor3 = cc
+					wvd.f.BackgroundTransparency = tt
 				end
 			end)
 		elseif style == "chess" then
@@ -9943,6 +11297,9 @@ end
 
 
 -- Pill watermarks: outer shell + inner row (glow must NOT be a UIListLayout child)
+end
+pcall(CLL_InitMenuGrid)
+
 local function wmMakeDraggable(wm)
 	local dragging, startPos, startMouse
 	wm.InputBegan:Connect(function(i)
@@ -10101,7 +11458,9 @@ local function wmParent(wm)
 	return row or wm
 end
 
+local function CLL_InitWatermarks()
 watermarkMain = createWatermark("Main", UDim2.fromOffset(14, 70), 160)
+pcall(function() watermarkMain.Visible = ST.WatermarkMainVisible == true end)
 local wmLogo = label({ Text = "CLL", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Accent, AutomaticSize = Enum.AutomaticSize.X, Size = UDim2.fromOffset(0, 30), Parent = wmParent(watermarkMain) })
 local wmName = label({
 	Text = (LocalPlayer.DisplayName or LocalPlayer.Name or "Player"),
@@ -10131,6 +11490,7 @@ wmSep(wmParent(watermarkMain))
 local pingLbl = label({ Text = "-- ms", Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Theme.Dim, AutomaticSize = Enum.AutomaticSize.X, Size = UDim2.fromOffset(0, 30), Parent = wmParent(watermarkMain) })
 
 watermarkWorld = createWatermark("World", UDim2.fromOffset(14, 108), 100)
+pcall(function() watermarkWorld.Visible = ST.WatermarkWorldVisible == true end)
 local worldLbl = label({ Text = "Time: 00:00", Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Theme.Text, AutomaticSize = Enum.AutomaticSize.X, Size = UDim2.fromOffset(0, 30), Parent = wmParent(watermarkWorld) })
 
 -- Binds: single column text, TextService sizing, pill shell
@@ -10211,6 +11571,8 @@ task.spawn(function()
 				watermarkBinds.Size = UDim2.fromOffset(w, h)
 				bindsLbl.Size = UDim2.new(1, 0, 1, 0)
 				styleWatermarkPill(watermarkBinds)
+pcall(function() watermarkBinds.Visible = ST.WatermarkBindsVisible == true end)
+	-- 
 			end)
 			frames, acc = 0, 0
 		end
@@ -10219,8 +11581,21 @@ end)
 
 
 
+
+end
+pcall(CLL_InitWatermarks)
+
+-- cold start: all watermarks follow ST (default OFF)
+pcall(function()
+	if watermarkMain then watermarkMain.Visible = ST.WatermarkMainVisible == true end
+	if watermarkBinds then watermarkBinds.Visible = ST.WatermarkBindsVisible == true end
+	if watermarkWorld then watermarkWorld.Visible = ST.WatermarkWorldVisible == true end
+end)
+
 -- ==================== MENU CURSOR (only while menu open, no lag) ====================
-local MenuCursor = {
+-- No extra `local function` here: main chunk is at Luau's 200 local-register limit.
+-- Methods on one table + globals for open state (0 new locals beyond MenuCursor itself).
+_G.CLL_MenuCursor = {
 	gui = nil,
 	root = nil,
 	dot = nil,
@@ -10228,8 +11603,11 @@ local MenuCursor = {
 	active = false,
 	_oldIcon = true,
 }
+_G.CLL_MenuIsOpen = false
+_G.CLL_MenuTweens = {}
 
-local function MenuCursor_Ensure()
+_G.CLL_MenuCursor.Ensure = function()
+	local MenuCursor = _G.CLL_MenuCursor
 	if MenuCursor.gui and MenuCursor.gui.Parent then return end
 	local parent = (gethui and gethui()) or game:GetService("CoreGui")
 	local sg = Instance.new("ScreenGui")
@@ -10252,7 +11630,6 @@ local function MenuCursor_Ensure()
 	root.Parent = sg
 	MenuCursor.root = root
 
-	-- soft glow ring
 	local ring = Instance.new("Frame")
 	ring.Name = "Ring"
 	ring.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -10271,7 +11648,6 @@ local function MenuCursor_Ensure()
 	rs.Parent = ring
 	MenuCursor.ring = ring
 
-	-- center diamond / pointer tip
 	local tip = Instance.new("Frame")
 	tip.Name = "Tip"
 	tip.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -10290,7 +11666,6 @@ local function MenuCursor_Ensure()
 	ts.Parent = tip
 	MenuCursor.dot = tip
 
-	-- tiny accent core
 	local core = Instance.new("Frame")
 	core.Name = "Core"
 	core.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -10303,7 +11678,8 @@ local function MenuCursor_Ensure()
 	Instance.new("UICorner", core).CornerRadius = UDim.new(1, 0)
 end
 
-local function MenuCursor_SyncTheme()
+_G.CLL_MenuCursor.SyncTheme = function()
+	local MenuCursor = _G.CLL_MenuCursor
 	pcall(function()
 		if MenuCursor.ring then
 			MenuCursor.ring.BackgroundColor3 = Theme.Accent
@@ -10319,9 +11695,10 @@ local function MenuCursor_SyncTheme()
 	end)
 end
 
-local function MenuCursor_Set(on)
-	MenuCursor_Ensure()
-	MenuCursor_SyncTheme()
+_G.CLL_MenuCursor.Set = function(on)
+	local MenuCursor = _G.CLL_MenuCursor
+	MenuCursor.Ensure()
+	MenuCursor.SyncTheme()
 	on = on and true or false
 	MenuCursor.active = on
 	if MenuCursor.gui then MenuCursor.gui.Enabled = on end
@@ -10339,27 +11716,25 @@ local function MenuCursor_Set(on)
 	end)
 end
 
--- InputChanged = immediate (no RenderStepped lag)
 pcall(function()
 	UIS.InputChanged:Connect(function(input)
-		if not MenuCursor.active then return end
+		local MenuCursor = _G.CLL_MenuCursor
+		if not MenuCursor or not MenuCursor.active then return end
 		if input.UserInputType ~= Enum.UserInputType.MouseMovement then return end
 		local root = MenuCursor.root
 		if not root then return end
-		-- GetMouseLocation is inset-aware with IgnoreGuiInset ScreenGui
 		local p = UIS:GetMouseLocation()
 		root.Position = UDim2.fromOffset(p.X, p.Y)
 	end)
 end)
 
--- Open / Close
-local isOpen = false
-local tweens = {}
 function play(obj, ti, goal)
 	if obj == nil or typeof(ti) ~= "TweenInfo" or type(goal) ~= "table" then return nil end
 	local ok, t = pcall(function() return TweenService:Create(obj, ti, goal) end)
 	if not ok or not t then return nil end
 	pcall(function()
+		local tweens = _G.CLL_MenuTweens
+		if type(tweens) ~= "table" then tweens = {}; _G.CLL_MenuTweens = tweens end
 		table.insert(tweens, t)
 		t:Play()
 	end)
@@ -10367,11 +11742,17 @@ function play(obj, ti, goal)
 end
 function setOpen(state)
 	-- 10.8 menu motion + hard fallbacks (no stuck glass / no nil crash / no stuck open)
-	if state == isOpen then return end
-	isOpen = state
-	pcall(MenuCursor_Set, state)
-	for _, t in ipairs(tweens) do pcall(function() t:Cancel() end) end
-	table.clear(tweens)
+	if state == _G.CLL_MenuIsOpen then return end
+	_G.CLL_MenuIsOpen = state
+	pcall(function()
+		local mc = _G.CLL_MenuCursor
+		if mc and mc.Set then mc.Set(state) end
+	end)
+	local tweens = _G.CLL_MenuTweens
+	if type(tweens) == "table" then
+		for _, t in ipairs(tweens) do pcall(function() t:Cancel() end) end
+		table.clear(tweens)
+	end
 	if not window then return end
 	local A = AnimPresets[AnimName] or AnimPresets.Smooth
 	local scaleStart = (type(A.scale) == "number" and A.scale) or 0.93
@@ -10384,7 +11765,7 @@ function setOpen(state)
 		play(animFactor, oi, { Value = 1 })
 		play(window, TweenInfo.new(0.22, ES.Sine, ED.Out), { GroupTransparency = 0 })
 		task.delay(0.35, function()
-			if isOpen and window then
+			if _G.CLL_MenuIsOpen and window then
 				window.GroupTransparency = 0
 				animFactor.Value = 1
 			end
@@ -10395,7 +11776,7 @@ function setOpen(state)
 		if fade then
 			pcall(function()
 				fade.Completed:Connect(function(st)
-					if st == Enum.PlaybackState.Completed and not isOpen and window then
+					if st == Enum.PlaybackState.Completed and not _G.CLL_MenuIsOpen and window then
 						window.Visible = false
 					end
 				end)
@@ -10405,7 +11786,7 @@ function setOpen(state)
 			window.Visible = false
 		end
 		task.delay(0.32, function()
-			if not isOpen and window then
+			if not _G.CLL_MenuIsOpen and window then
 				window.Visible = false
 				window.GroupTransparency = 1
 			end
@@ -10509,7 +11890,7 @@ UIS.InputBegan:Connect(function(input, gp)
 	if typeof(menuKey) ~= "EnumItem" or menuKey == Enum.KeyCode.Unknown then
 		menuKey = Enum.KeyCode.RightShift
 	end
-	if key == menuKey then setOpen(not isOpen); return end
+	if key == menuKey then setOpen(not _G.CLL_MenuIsOpen); return end
 	local function pressed(bind)
 		if bind == nil or bind == Enum.KeyCode.Unknown then return false end
 		if typeof(bind) ~= "EnumItem" then return false end
@@ -10573,7 +11954,7 @@ if pressed(Keys.SUK) then
 		ST.HealEnabled = not ST.HealEnabled
 		if ST.HealEnabled then StartHealLoop() else StopHealLoop() end
 	elseif pressed(Keys.SilentAim) then
-		ST.SilentAimEnabled = not ST.SilentAimEnabled
+		ST.SilentAimEnabled = not ST.SilentAimEnabled; pcall(function() if CLL_RefreshMetaHooks then CLL_RefreshMetaHooks() end end)
 		SyncAllToggles()
 		pcall(updateFOVCircle)
 	elseif pressed(Keys.Spin) then
@@ -10751,7 +12132,7 @@ end)
 -- NoRecoil alone only strips Helper Fx via namecall, does NOT fight camera
 RunService.RenderStepped:Connect(function()
 	if ST.isUnloaded then return end
-	if ST.AntiCamShakeEnabled then
+	if (ST.AntiCamShakeEnabled or ST.NoRecoilEnabled) and not (CLL_IsSeated and CLL_IsSeated()) then
 		local cam = workspace.CurrentCamera
 		local char = LocalPlayer.Character
 		local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -10762,10 +12143,11 @@ RunService.RenderStepped:Connect(function()
 			pcall(function()
 				char:SetAttribute("VR_CAMERA_RECOIL", Vector3.zero)
 				char:SetAttribute("CameraShake", Vector3.zero)
+				char:SetAttribute("CameraPunch", Vector3.zero)
+				char:SetAttribute("Recoil", Vector3.zero)
 			end)
 		end
-		-- only snap FOV if locked and drifted (writing every frame fed CameraModule overflow)
-		if cam and ST.CameraFOVLocked then
+		if cam and (ST.CameraFOVLocked or ST.AntiCamShakeEnabled) then
 			pcall(function()
 				local want = ST.CameraFOVValue or 70
 				if math.abs((cam.FieldOfView or 70) - want) > 0.2 then
@@ -10832,7 +12214,8 @@ task.spawn(function()
 end)
 
 -- ==================== MENU CLICK RING (menu only) ====================
-do
+-- do/end does NOT reset Luau local registers — only a real function does.
+task.defer(function()
 	local ringGui = Instance.new("ScreenGui")
 	ringGui.Name = "CLL_MenuClickRing"
 	ringGui.IgnoreGuiInset = true
@@ -10842,7 +12225,7 @@ do
 		ringGui.Parent = (gethui and gethui()) or game:GetService("CoreGui")
 	end)
 	local function spawnRing(x, y)
-		if not isOpen then return end
+		if not _G.CLL_MenuIsOpen then return end
 		local r = Instance.new("Frame")
 		r.AnchorPoint = Vector2.new(0.5, 0.5)
 		r.Position = UDim2.fromOffset(x, y)
@@ -10863,17 +12246,18 @@ do
 		t2.Completed:Connect(function()
 			r:Destroy()
 		end)
-		-- restore pulse: grow slightly then fade already handled
 	end
 	UIS.InputBegan:Connect(function(input)
 		if input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
-		if not isOpen then return end
+		if not _G.CLL_MenuIsOpen then return end
 		local m = UIS:GetMouseLocation()
 		spawnRing(m.X, m.Y)
 	end)
-end
+end)
 
 -- ==================== NOTIFY (toasts removed; VR death notice kept elsewhere) ====================
+-- (register budget) tail features in nested function — main chunk at 200 local limit
+task.defer(function()
 -- ==================== MENU MUSIC (shared: URL → writefile → getcustomasset) ====================
 -- For EVERY user: host the mp3 on GitHub raw / CDN. Local-only files only work on that PC.
 -- Prefer rbxassetid:// if you uploaded the track to Roblox.
@@ -11092,6 +12476,8 @@ task.spawn(function()
 		task.wait(8)
 	end
 end)
+end)
+
 
 selectTab("Combat")
 setOpen(true)
