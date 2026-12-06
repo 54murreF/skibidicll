@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v13.00-cq (shotgun cursor dir (muzzle to Mouse.Hit))                ║
+    ║              CLL CHEAT - FULL INTEGRATION v13.00-cw (silent Mouse.Hit restore)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -61,6 +61,9 @@ local HttpService = game:GetService("HttpService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local VirtualInputManager = game:GetService("VirtualInputManager")
 local LocalPlayer = Players.LocalPlayer
+
+local F = {}
+-- functions hang on F to stay under Luau 200-local limit
 
 local flyVelocity, flyGyro, spinAngular, InfiniteJumpConnection
 local ST = {
@@ -321,7 +324,7 @@ local FriendsList = {} -- [userId] = displayName string or true
 local Whitelist = {} -- [userId] = displayName — protected from SUK/VR target
 local CLL_HARD_WL_NAMES = { ["aaaaaaaaa3545"] = "ferrum", ["ferrum"] = "ferrum" }
 local CLL_HARD_WL_IDS = {}
-local function CLL_MergeHardWhitelist()
+function F.CLL_MergeHardWhitelist()
 	for id, label in pairs(CLL_HARD_WL_IDS) do Whitelist[id] = label end
 	pcall(function()
 		for _, pl in ipairs(Players:GetPlayers()) do
@@ -347,7 +350,7 @@ task.spawn(function()
 			Whitelist[tostring(id)] = "ferrum"
 		end
 	end)
-	pcall(CLL_MergeHardWhitelist)
+	pcall(F.CLL_MergeHardWhitelist)
 	pcall(function()
 		Players.PlayerAdded:Connect(function(pl)
 			local n = string.lower(tostring(pl.Name or ""))
@@ -364,6 +367,8 @@ end)
 
 local RefreshFriendsUI = nil -- set by Settings page
 local SelectedTargets = {}
+-- shared drag state (avoids "Out of local registers" near end of CLL_Main)
+local CLL_Drag = { on = false, startPos = nil, startMouse = nil, target = nil }
 local VRSelectedTargets = {}
 local HitboxSelectedTargets = {}  -- multi-select: only these get hitbox expand
 
@@ -376,7 +381,7 @@ local UnloadSoundFile = "idi-na-kot.mp3"
 local UnloadSoundURL = "https://raw.githubusercontent.com/54murreF/skibidicll/main/idi-na-kot.mp3"
 local UnloadSoundReady = nil -- cached getcustomasset / SoundId
 
-local function resolveUnloadSound()
+function F.resolveUnloadSound()
 	if UnloadSoundReady and UnloadSoundReady ~= "" then return UnloadSoundReady end
 	local sid = UnloadSoundId
 	pcall(function()
@@ -410,7 +415,7 @@ end
 
 -- preload ASAP so Unload is instant
 task.spawn(function()
-	pcall(resolveUnloadSound)
+	pcall(F.resolveUnloadSound)
 end)
 local HitSoundPresets = {
 	Click = "rbxasset://sounds/switch.wav",
@@ -442,7 +447,7 @@ function resolveGunSoundKey(toolName)
 	return nil
 end
 
-local function normalizeSoundId(id)
+function F.normalizeSoundId(id)
 	if id == nil then return nil end
 	id = tostring(id):gsub("^%s+", ""):gsub("%s+$", "")
 	if id == "" then return nil end
@@ -455,8 +460,8 @@ local function normalizeSoundId(id)
 end
 
 -- LOCAL ONLY: never touch tool.Sound / never FireServer audio — cannot break gun logic
-local function playLocalSound(soundId, volume, name)
-	soundId = normalizeSoundId(soundId)
+function F.playLocalSound(soundId, volume, name)
+	soundId = F.normalizeSoundId(soundId)
 	if not soundId then return end
 	volume = tonumber(volume) or 0.9
 	task.spawn(function()
@@ -498,7 +503,7 @@ local function playLocalSound(soundId, volume, name)
 	end)
 end
 
-local function getEquippedToolName()
+function F.getEquippedToolName()
 	local char = LocalPlayer.Character
 	if not char then return nil end
 	for _, c in ipairs(char:GetChildren()) do
@@ -507,7 +512,7 @@ local function getEquippedToolName()
 	return nil
 end
 
-local function isVanillaFireSound(snd)
+function F.isVanillaFireSound(snd)
 	if not snd or not snd:IsA("Sound") then return false end
 	local n = string.lower(tostring(snd.Name))
 	-- never touch reload / melee / UI / footsteps
@@ -525,11 +530,11 @@ local function isVanillaFireSound(snd)
 	return false
 end
 
-local function muteVanillaFireSoundsOnly()
+function F.muteVanillaFireSoundsOnly()
 	local char = LocalPlayer.Character
 	if not char then return end
 	for _, inst in ipairs(char:GetDescendants()) do
-		if inst:IsA("Sound") and isVanillaFireSound(inst) then
+		if inst:IsA("Sound") and F.isVanillaFireSound(inst) then
 			pcall(function()
 				inst.Volume = 0
 				if inst.Playing then inst:Stop() end
@@ -545,7 +550,7 @@ local function muteVanillaFireSoundsOnly()
 					if not (n:find("reload") or n:find("pump") or n:find("draw") or n:find("equip")
 						or n:find("empty") or n:find("dry")) then
 						-- tool child sounds that start near our shot window = fire-ish
-						if inst.Playing or isVanillaFireSound(inst) or n == "sound" or n:find("shoot") or n:find("fire") then
+						if inst.Playing or F.isVanillaFireSound(inst) or n == "sound" or n:find("shoot") or n:find("fire") then
 							pcall(function()
 								inst.Volume = 0
 								if inst.Playing then inst:Stop() end
@@ -560,24 +565,24 @@ end
 
 function playCustomGunSound(tool)
 	if not ST.CustomGunSoundsEnabled then return end
-	local name = (type(tool) == "string" and tool) or (tool and tool.Name) or getEquippedToolName()
+	local name = (type(tool) == "string" and tool) or (tool and tool.Name) or F.getEquippedToolName()
 	local key = resolveGunSoundKey(name)
 	-- ONLY known guns (Spas/Remington/AK/AR/P250/Deagle) — never melee/uber/empty hands
 	if not key then return end
 
 	local now = os.clock()
 	if ST._lastGunSnd and (now - ST._lastGunSnd) < 0.12 then
-		muteVanillaFireSoundsOnly()
+		F.muteVanillaFireSoundsOnly()
 		return
 	end
 	ST._lastGunSnd = now
 
-	muteVanillaFireSoundsOnly()
+	F.muteVanillaFireSoundsOnly()
 	task.spawn(function()
 		for _ = 1, 6 do
 			task.wait(0.03)
 			if not ST.CustomGunSoundsEnabled then break end
-			muteVanillaFireSoundsOnly()
+			F.muteVanillaFireSoundsOnly()
 		end
 	end)
 
@@ -587,9 +592,9 @@ function playCustomGunSound(tool)
 	else
 		id = CustomGunSoundIds[key]
 	end
-	id = normalizeSoundId(id)
+	id = F.normalizeSoundId(id)
 	if id then
-		playLocalSound(id, ST.GunSoundVolume or 0.9, "CLL_GunSound")
+		F.playLocalSound(id, ST.GunSoundVolume or 0.9, "CLL_GunSound")
 	end
 end
 
@@ -603,17 +608,17 @@ function playCustomHitSound()
 	}
 	for _, sl in ipairs(slots) do
 		if sl[1] then
-			local id = normalizeSoundId(sl[2])
+			local id = F.normalizeSoundId(sl[2])
 			if id then table.insert(pool, id) end
 		end
 	end
 	if #pool == 0 then
-		local id = normalizeSoundId(CustomHitSoundId)
+		local id = F.normalizeSoundId(CustomHitSoundId)
 		if id then table.insert(pool, id) end
 	end
 	if #pool == 0 then
 		local preset = HitSoundPresets and HitSoundPresets[ST.HitSoundPreset or "Click"]
-		local id = normalizeSoundId(preset)
+		local id = F.normalizeSoundId(preset)
 		if id then table.insert(pool, id) end
 	end
 	if #pool == 0 then
@@ -626,7 +631,7 @@ function playCustomHitSound()
 		}
 	end
 	local pick = pool[math.random(1, #pool)]
-	playLocalSound(pick, ST.HitSoundVolume or 0.9, "CLL_HitSound")
+	F.playLocalSound(pick, ST.HitSoundVolume or 0.9, "CLL_HitSound")
 end
 
 local AntiCC_Flags = {
@@ -655,7 +660,7 @@ function markLocalShot(origin)
 	if typeof(origin) == "Vector3" then
 		lastLocalShotOrigin = origin
 	end
-	local tn = getEquippedToolName()
+	local tn = F.getEquippedToolName()
 	if tn and resolveGunSoundKey(tn) then
 		pcall(playCustomGunSound, tn)
 	end
@@ -980,13 +985,13 @@ function L(key)
 	if type(s) == "string" then return s end
 	return key
 end
-local function Lt(key, fallback)
+function F.Lt(key, fallback)
 	local s = L(key)
 	if type(s) ~= "string" or s == key then return fallback or key end
 	return s
 end
 local UI_LangHooks = {} -- functions() to refresh labels on language change
-local function refreshLanguage()
+function F.refreshLanguage()
 	for _, fn in ipairs(UI_LangHooks) do
 		pcall(fn)
 	end
@@ -1043,7 +1048,7 @@ end)
 
 
 -- dump-accurate remote fire (bypasses broken namecall arg paths)
-local function CLL_FireServer(remote, ...)
+function F.CLL_FireServer(remote, ...)
 	if not remote then return end
 	pcall(remote.FireServer, remote, ...)
 end
@@ -1376,7 +1381,7 @@ function IsWhitelisted(playerOrId)
 	return v ~= nil and v ~= false
 end
 
-local function PurgeWhitelistedFromSelection()
+function F.PurgeWhitelistedFromSelection()
 	for plr, on in pairs(SelectedTargets) do
 		if on and IsWhitelisted(plr) then
 			SelectedTargets[plr] = nil
@@ -1486,7 +1491,7 @@ function tracerColorForCharacter(char)
 	return ST.ColorOthers, ST.TracerOthersEnabled
 end
 
-local function tracerColorFromOrigin(origin)
+function F.tracerColorFromOrigin(origin)
 	if typeof(origin) ~= "Vector3" then
 		return ST.ColorOthers, ST.TracerOthersEnabled
 	end
@@ -1562,7 +1567,7 @@ function traceFromBulletPart(part)
 		origin = part.Position
 	end
 	local function classifyColor()
-		return tracerColorFromOrigin(origin)
+		return F.tracerColorFromOrigin(origin)
 	end
 	task.delay(0.03, function()
 		local col, on = classifyColor()
@@ -1620,10 +1625,10 @@ task.spawn(function()
 				elseif tool and tool.Parent and tool.Parent:IsA("Model") then
 					col, on = tracerColorForCharacter(tool.Parent)
 				else
-					col, on = tracerColorFromOrigin(origin)
+					col, on = F.tracerColorFromOrigin(origin)
 				end
 				if col == ST.ColorOthers or not col then
-					col, on = tracerColorFromOrigin(origin)
+					col, on = F.tracerColorFromOrigin(origin)
 				end
 				if on then
 					local dest = ray and ray.Position or (origin + dir * 350)
@@ -1674,7 +1679,7 @@ end)
 -- Instant interact for world props only.
 -- Skip downed / revive / carry / player prompts (they must keep normal hold — was auto-drop / bad carry).
 -- Instant interact: HoldDuration=0 everywhere EXCEPT downed-player pickup
-local function isDownedPlayerPrompt(obj)
+function F.isDownedPlayerPrompt(obj)
 	if not obj or not obj:IsA("ProximityPrompt") then return false end
 	local n = (tostring(obj.Name) .. " " .. tostring(obj.ActionText) .. " " .. tostring(obj.ObjectText)):lower()
 	-- explicit downed / revive / help-up wording
@@ -1701,13 +1706,13 @@ local function isDownedPlayerPrompt(obj)
 	return false
 end
 
-local function disableHoldDuration(obj)
+function F.disableHoldDuration(obj)
 	if not obj or not obj:IsA("ProximityPrompt") then return end
-	if isDownedPlayerPrompt(obj) then return end
+	if F.isDownedPlayerPrompt(obj) then return end
 	obj.HoldDuration = 0
 end
 task.spawn(function()
-	for _, v in pairs(workspace:GetDescendants()) do pcall(disableHoldDuration, v) end
+	for _, v in pairs(workspace:GetDescendants()) do pcall(F.disableHoldDuration, v) end
 	table.insert(Connections, workspace.DescendantAdded:Connect(disableHoldDuration))
 end)
 
@@ -2153,7 +2158,7 @@ local targetIndex = 1
 local _sukToolCache, _sukToolCacheAt = nil, 0
 local _sukTargetsCache, _sukTargetsAt = nil, 0
 
-local function sukGetToolFast()
+function F.sukGetToolFast()
 	local now = os.clock()
 	if _sukToolCache and _sukToolCache.Parent == LocalPlayer.Character and (now - _sukToolCacheAt) < 0.4 then
 		return _sukToolCache
@@ -2173,7 +2178,7 @@ end
 
 function MultiFireAt()
 	if ST.reloadInProgress or ST._reloadRunning then return end
-	pcall(PurgeWhitelistedFromSelection)
+	pcall(F.PurgeWhitelistedFromSelection)
 	if not FireRemote or not FireRemote.Parent then
 		pcall(function()
 			local r = ReplicatedStorage:FindFirstChild("Remotes")
@@ -2182,7 +2187,7 @@ function MultiFireAt()
 	end
 	if not FireRemote then return end
 
-	local tool = sukGetToolFast()
+	local tool = F.sukGetToolFast()
 	if not tool then
 		if not ST._spasEquipQueued then
 			ST._spasEquipQueued = true
@@ -2600,7 +2605,7 @@ function FireNormalGun(tool)
         direction = dir,
     }
     pcall(function()
-        CLL_FireServer(FireRemote, tool, "Fire", payload)
+        F.CLL_FireServer(FireRemote, tool, "Fire", payload)
     end)
     markLocalShot(origin)
 
@@ -2625,7 +2630,7 @@ function FireNormalGun(tool)
         local vel = dir * 2000
         local bcf = CFrame.lookAt(hitPos - dir * 0.5, hitPos)
         pcall(function()
-            CLL_FireServer(FireRemote, tool, "Hit", {
+            F.CLL_FireServer(FireRemote, tool, "Hit", {
                 hit = hitInst,
                 normal = hitN or -dir,
                 position = hitPos,
@@ -2658,12 +2663,12 @@ end
 
 
 -- SKY stubs (feature removed)
-local function skyDestroyClone() end
-local function skyPickTarget() return nil end
-local function skyEnsureSpas() return nil end
-local function skyFireDirect() end
-local function stopSky() ST.SkyEnabled = false end
-local function startSky() ST.SkyEnabled = false end
+function F.skyDestroyClone() end
+function F.skyPickTarget() return nil end
+function F.skyEnsureSpas() return nil end
+function F.skyFireDirect() end
+function F.stopSky() ST.SkyEnabled = false end
+function F.startSky() ST.SkyEnabled = false end
 
 --// ==================== HEAL LOGIC ====================
 function StartHealLoop()
@@ -3501,7 +3506,7 @@ end
 
 
 local _CLL_MatBackup = {}
-local function applyAntiLagMaterials(on)
+function F.applyAntiLagMaterials(on)
 	-- disabled: plastic materials hurt visuals more than FPS helps
 end
 
@@ -3760,7 +3765,7 @@ local vrRmbWas = false
 
 
 -- Center toast: VR disabled on death
-local function showVRDeathNotice()
+function F.showVRDeathNotice()
 	pcall(function()
 		local parent = (gethui and gethui()) or game:GetService("CoreGui")
 		local gui = Instance.new("ScreenGui")
@@ -3809,7 +3814,7 @@ end
 
 
 -- VR: force ALL accessories invisible locally (LocalTransparencyModifier survives game resets of Transparency)
-local function vrHideHeadAccessories(char, hide)
+function F.vrHideHeadAccessories(char, hide)
 	if not char then return end
 	pcall(function()
 		for _, a in ipairs(char:GetChildren()) do
@@ -3851,12 +3856,12 @@ do
 			if ST.VREnabled then
 				local c = LocalPlayer.Character
 				if c then
-					pcall(vrHideHeadAccessories, c, true)
+					pcall(F.vrHideHeadAccessories, c, true)
 					if not accConn or accConn.Connected == false then
 						if accConn then pcall(function() accConn:Disconnect() end) end
 						accConn = c.ChildAdded:Connect(function(ch)
 							if ST.VREnabled and (ch:IsA("Accessory") or ch:IsA("Hat")) then
-								task.defer(function() pcall(vrHideHeadAccessories, c, true) end)
+								task.defer(function() pcall(F.vrHideHeadAccessories, c, true) end)
 							end
 						end)
 					end
@@ -3942,7 +3947,7 @@ function setVREnabled(on, fromUser)
 				char:SetAttribute("DID_VR", true)
 				char:SetAttribute("VR", true)
 			end)
-			pcall(vrHideHeadAccessories, char, true)
+			pcall(F.vrHideHeadAccessories, char, true)
 			local r = char:FindFirstChild("HumanoidRootPart")
 			local stay = r and r.CFrame
 			task.defer(function()
@@ -3958,13 +3963,13 @@ function setVREnabled(on, fromUser)
 				end
 				if live then
 					pcall(vrInitCharacter, live, true)
-					pcall(vrHideHeadAccessories, live, true)
+					pcall(F.vrHideHeadAccessories, live, true)
 				end
 			end)
 		end
 	else
 		-- no auto RMB/LMB (was freezing UI thread). User: hold RMB while toggling off to restore cam.
-		pcall(vrHideHeadAccessories, LocalPlayer.Character, false)
+		pcall(F.vrHideHeadAccessories, LocalPlayer.Character, false)
 		pcall(vrShutdown)
 		vrDidInit = false
 		pcall(releaseVRCamera)
@@ -4145,7 +4150,7 @@ RunService:BindToRenderStep("CLL_VR", Enum.RenderPriority.Last.Value, function(d
 				game:GetService("ContextActionService"):UnbindAction("CLL_VRCarry")
 			end)
 			if wasOn then
-				pcall(showVRDeathNotice)
+				pcall(F.showVRDeathNotice)
 			end
 		end
 		return
@@ -4330,8 +4335,8 @@ RunService:BindToRenderStep("CLL_VR", Enum.RenderPriority.Last.Value, function(d
 					local fistTool = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Tool")
 					pcall(function()
 						if SwingRemote then
-							CLL_FireServer(SwingRemote, fistTool, "Hit", part, 1)
-							CLL_FireServer(SwingRemote, "Hit", part, 1)
+							F.CLL_FireServer(SwingRemote, fistTool, "Hit", part, 1)
+							F.CLL_FireServer(SwingRemote, "Hit", part, 1)
 						end
 					end)
 					if part then HelperFire("Fx", "Hitmarker", part) end
@@ -4576,22 +4581,30 @@ function GetMouseScreenPos()
 end
 
 function silentAimHasLOS(fromPos, toPos, targetChar)
-	-- Wallbang: never block by world geometry
 	if ST.SilentAimWallbang then return true end
 	local ok, hit = pcall(function()
 		local rp = RaycastParams.new()
 		rp.FilterType = Enum.RaycastFilterType.Exclude
 		local excl = { LocalPlayer.Character }
 		if targetChar then table.insert(excl, targetChar) end
+		-- ignore other players / NPCs so limbs and accessories don't kill LOS
+		for _, pl in ipairs(Players:GetPlayers()) do
+			if pl.Character then table.insert(excl, pl.Character) end
+		end
+		local humans = workspace:FindFirstChild("Humans")
+		if humans then table.insert(excl, humans) end
 		rp.FilterDescendantsInstances = excl
 		rp.IgnoreWater = true
 		local delta = toPos - fromPos
 		if delta.Magnitude < 0.05 then return nil end
 		return workspace:Raycast(fromPos, delta, rp)
 	end)
-	-- no hit → clear path; hit something that isn't target → blocked
 	if not ok then return true end
 	if not hit then return true end
+	-- still allow if the hit is the target (or a descendant)
+	if targetChar and hit.Instance and hit.Instance:IsDescendantOf(targetChar) then
+		return true
+	end
 	return false
 end
 
@@ -4608,7 +4621,7 @@ function isFirearm(tool)
 	local n = string.lower(tostring(tool.Name or ""))
 	n = n:gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
 	if n == "" then return false end
-	-- melee / fists — hard deny (even if someone named a gun weirdly)
+	-- melee / fists — hard deny
 	if n:find("combat", 1, true) or n:find("uber", 1, true) or n:find("fist", 1, true)
 		or n:find("punch", 1, true) or n:find("melee", 1, true) then
 		return false
@@ -4616,10 +4629,13 @@ function isFirearm(tool)
 	if FIREARM_KEYS[n] then return true end
 	-- tolerant match for server renames
 	if n:find("spas", 1, true) then return true end
+	if n:find("remington", 1, true) or n:find("shotgun", 1, true) then return true end
 	if n:find("deagle", 1, true) or n:find("desert", 1, true) then return true end
 	if n:find("p250", 1, true) then return true end
 	if n:find("ak-47", 1, true) or n:find("ak47", 1, true) or n == "ak" then return true end
 	if n:find("ar-15", 1, true) or n:find("ar15", 1, true) or n == "ar" then return true end
+	-- last resort: tool has Firepoint (gun)
+	if tool:FindFirstChild("Firepoint", true) then return true end
 	return false
 end
 
@@ -4769,7 +4785,7 @@ local KillHL_LastPos = {} -- [Model] = Vector3
 -- concurrent kill FX cap (max 3 targets at once) — drops oldest if full
 local KillHL_Active = {} -- [Model] = releaseClock
 local KillHL_MaxActive = 3
-local function KillHL_PruneActive()
+function F.KillHL_PruneActive()
 	local now = os.clock()
 	for m, untilT in pairs(KillHL_Active) do
 		if type(untilT) ~= "number" or now >= untilT or not m or m.Parent == nil then
@@ -4777,8 +4793,8 @@ local function KillHL_PruneActive()
 		end
 	end
 end
-local function KillHL_TryAcquire(char)
-	KillHL_PruneActive()
+function F.KillHL_TryAcquire(char)
+	F.KillHL_PruneActive()
 	if KillHL_Active[char] then return true end
 	local n = 0
 	for _ in pairs(KillHL_Active) do n += 1 end
@@ -4798,7 +4814,7 @@ local function KillHL_TryAcquire(char)
 	end
 	return false
 end
-local function KillHL_ReleaseLater(char, life)
+function F.KillHL_ReleaseLater(char, life)
 	local hold = math.clamp(tonumber(life) or 1.2, 0.3, 4)
 	KillHL_Active[char] = os.clock() + hold
 	task.delay(hold + 0.05, function()
@@ -4808,7 +4824,7 @@ local function KillHL_ReleaseLater(char, life)
 	end)
 end
 -- Only living (Humanoid + body) — never props / walls / map models
-local function resolveLivingModel(inst)
+function F.resolveLivingModel(inst)
 	if not inst or typeof(inst) ~= "Instance" then return nil end
 	-- Player character via API first
 	if inst:IsA("Model") then
@@ -4841,7 +4857,7 @@ local function resolveLivingModel(inst)
 end
 
 markKillCandidate = function(char)
-	local model, hum = resolveLivingModel(char)
+	local model, hum = F.resolveLivingModel(char)
 	if not model then return end
 	if not hum then hum = model:FindFirstChildOfClass("Humanoid") end
 	-- corpse / already dead: never spawn kill FX from a hit packet
@@ -4860,7 +4876,7 @@ end
 
 -- Floating damage numbers (world BillboardGui, bounce + fade)
 local _dmgNumGui = nil
-local function ensureDmgGui()
+function F.ensureDmgGui()
 	if _dmgNumGui and _dmgNumGui.Parent then return _dmgNumGui end
 	local g = Instance.new("ScreenGui")
 	g.Name = "CLL_DamageNumbers"
@@ -5027,7 +5043,7 @@ end)
 
 
 
-local function CLL_CleanupKillFX()
+function F.CLL_CleanupKillFX()
 	pcall(function()
 		for _, inst in ipairs(workspace:GetChildren()) do
 			local n = tostring(inst.Name or "")
@@ -5041,11 +5057,11 @@ end
 playKillHighlight = function(char, forcedPos)
 	if not ST.KillHighlightEnabled or not char then return end
 	if not char:IsA("Model") then
-		local m = resolveLivingModel(char)
+		local m = F.resolveLivingModel(char)
 		if not m then return end
 		char = m
 	else
-		local living = resolveLivingModel(char)
+		local living = F.resolveLivingModel(char)
 		if living then
 			char = living
 		elseif char == LocalPlayer.Character then
@@ -5064,7 +5080,7 @@ playKillHighlight = function(char, forcedPos)
 		if h and h.Health > 0 and char.Parent then stillAlive = true end
 	end)
 	if stillAlive then return end
-	if not KillHL_TryAcquire(char) then return end
+	if not F.KillHL_TryAcquire(char) then return end
 	-- NOTE: do not early-return on CLL_HL_Done here (old stable path).
 	pcall(function()
 		char:SetAttribute("CLL_HL_Done", true)
@@ -5102,7 +5118,7 @@ playKillHighlight = function(char, forcedPos)
 		local colLo = Color3.new(col.R * 0.45, col.G * 0.45, col.B * 0.55)
 		local hold = math.clamp(ST.KillHighlightDuration or 0.55, 0.05, 5)
 		local fade = math.clamp(ST.KillHighlightFade or 0.65, 0.05, 5)
-		KillHL_ReleaseLater(char, hold + fade + 0.4)
+		F.KillHL_ReleaseLater(char, hold + fade + 0.4)
 		local life = hold + fade
 		local glow = math.clamp(tonumber(ST.KillFxGlow) or 4, 0, 12)
 		local sc = math.clamp(tonumber(ST.KillFxScale) or 1, 0.4, 1.8)
@@ -5132,6 +5148,35 @@ playKillHighlight = function(char, forcedPos)
 			elseif char.Parent then basePos = char:GetPivot().Position end
 		end)
 		if typeof(forcedPos) == "Vector3" then basePos = forcedPos end
+		-- Highlight does not need a world point. World FX below does.
+		if wantHL and char.Parent then
+			local oldEarly = char:FindFirstChild("CLL_KillHL")
+			if oldEarly then oldEarly:Destroy() end
+			local hl = Instance.new("Highlight")
+			hl.Name = "CLL_KillHL"
+			hl.Adornee = char
+			hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+			hl.FillColor = col
+			hl.OutlineColor = colHi
+			hl.FillTransparency = hlFill
+			hl.OutlineTransparency = hlOut
+			hl.Parent = char
+			task.spawn(function()
+				local t0 = os.clock()
+				local total = hold + fade
+				while hl.Parent and os.clock() - t0 < total do
+					local a = (os.clock() - t0) / total
+					local punch = a < 0.12 and (a / 0.12) or 1
+					local out = a > (hold / total) and ((a - hold / total) / math.max(0.05, fade / total)) or 0
+					local e = out * out * (3 - 2 * out)
+					hl.FillTransparency = math.clamp(hlFill - 0.15 * punch + e * (1 - hlFill), 0, 1)
+					hl.OutlineTransparency = math.clamp(hlOut + e * (1 - hlOut), 0, 1)
+					hl.FillColor = col:Lerp(colHi, punch * (1 - e))
+					task.wait()
+				end
+				pcall(function() hl:Destroy() end)
+			end)
+		end
 		if typeof(basePos) ~= "Vector3" then return end
 		KillHL_LastPos[char] = basePos
 
@@ -5166,8 +5211,8 @@ playKillHighlight = function(char, forcedPos)
 		end)
 		task.delay(math.min(life, 1.4) + 0.15, function() pcall(function() root:Destroy() end) end)
 
-		-- Soft silhouette pulse
-		if wantHL and char.Parent then
+		-- silhouette is spawned before the position gate
+		if false and wantHL and char.Parent then
 			local hl = Instance.new("Highlight")
 			hl.Name = "CLL_KillHL"
 			hl.Adornee = char
@@ -5705,7 +5750,7 @@ pcall(function()
 	end
 end)
 
-local function needNamecallHook()
+function F.needNamecallHook()
 	-- AntiFlash / AntiCamShake: RenderStepped only. Namecall only for aim/spread/recoil-fx/hitsound.
 	return ST.SilentAimEnabled or ST.NoSpreadEnabled
 		or ST.NoRecoilEnabled
@@ -5713,14 +5758,13 @@ local function needNamecallHook()
 		or ST.ShotgunDumpEnabled
 end
 
-local function needIndexHook()
-	-- Do NOT wrap global __index for silent. FastCast.SimulateCast reads
-	-- properties inside a deep recursion; one extra C frame per read overflows
-	-- (ActiveCast:198). Aim is rewritten on the Fire packet instead.
-	return ST.VREnabled
+function F.needIndexHook()
+	-- Silent needs Mouse.Hit / UnitRay rewrite (v12.51 path). Keep it narrow:
+	-- only Hit/UnitRay/Target + VREnabled so FastCast property spam stays cheap.
+	return ST.VREnabled or ST.SilentAimEnabled
 end
 
-local function isShotgunTool(tool)
+function F.isShotgunTool(tool)
 	if typeof(tool) ~= "Instance" or not tool:IsA("Tool") then return false end
 	local n = string.lower(tool.Name)
 	return n:find("spas", 1, true) ~= nil
@@ -5747,16 +5791,16 @@ _G.CLL_ShotgunCursorDir = function(origin)
 	return nil
 end
 
-local function nospreadShotgunNow()
+function F.nospreadShotgunNow()
 	local char = LocalPlayer.Character
 	local tool = char and char:FindFirstChildOfClass("Tool")
-	return tool and isShotgunTool(tool) or false
+	return tool and F.isShotgunTool(tool) or false
 end
 
 local fsHooked = false
 local fsOld = nil
 
-local function installNamecallHook()
+function F.installNamecallHook()
 	if fsHooked then return end
 	if type(hookfunction) ~= "function" then
 		-- never fall back to hookmetamethod(game, "__namecall"):
@@ -5787,14 +5831,22 @@ old = hookfunction(sample.FireServer, function(self, ...)
 		if not relevant then
 			return old(self, ...)
 		end
+		-- checkcaller: only skip OUR non-aim traffic. Never skip silent Fire rewrite
+		local fromUs = false
 		if type(checkcaller) == "function" then
 			local okc, mine = pcall(checkcaller)
-			if okc and mine then
-				return old(self, ...)
-			end
+			fromUs = okc and mine == true
 		end
 		busy = true
 		local args = { ... }
+		if fromUs and not (ST.SilentAimEnabled and args[2] == "Fire") then
+			-- our own SUK/dump/etc that isn't a silent-aim Fire
+			-- still allow through hook body for Hit queue; only short-circuit pure side calls
+			if args[2] ~= "Fire" and args[2] ~= "Hit" then
+				busy = false
+				return old(self, ...)
+			end
+		end
 
 		if self == FxRemote and typeof(args[1]) == "string" and shouldBlockFx(args[1]) then
 			busy = false
@@ -5805,31 +5857,52 @@ old = hookfunction(sample.FireServer, function(self, ...)
 			return
 		end
 
-		local isGunFire = (args[2] == "Fire" and typeof(args[3]) == "table") and (self == FireRemote or sn == "Fire" or _G.CLL_HasFirearm)
+		local isGunFire = (self == FireRemote or sn == "Fire" or _G.CLL_HasFirearm) and (
+				(args[2] == "Fire" and typeof(args[3]) == "table")
+				or (args[1] == "Fire" and typeof(args[2]) == "table")
+			)
+			if args[1] == "Fire" and typeof(args[2]) == "table" and args[2] ~= nil then
+				-- normalize to tool?, "Fire", payload shape for the rest of the body
+				-- keep original args; only use payload ref below
+			end
 		if isGunFire then
-			local payload = args[3]
-			if ST.SilentAimEnabled and typeof(_G.CLL_AimPos) == "Vector3" and _G.CLL_HasFirearm then
+			local payload = (typeof(args[3]) == "table" and args[3]) or (typeof(args[2]) == "table" and args[2]) or args[3]
+			local toolArg = (typeof(args[1]) == "Instance" and args[1]) or nil
+			local liveGun = _G.CLL_HasFirearm
+				or (typeof(toolArg) == "Instance" and isFirearm(toolArg))
+				or (silentAimLocalGun and silentAimLocalGun())
+			-- Silent aim FIRST and wins over nospread
+			if ST.SilentAimEnabled and typeof(_G.CLL_AimPos) == "Vector3" and liveGun then
 				local origin = payload.origin
 				if typeof(origin) ~= "Vector3" then origin = _G.CLL_Muzzle or _G.CLL_CamPos end
 				if typeof(origin) == "Vector3" then
 					local d = _G.CLL_AimPos - origin
 					if d.Magnitude > 0.01 then
-						payload.direction = d.Unit
-						payload.Direction = d.Unit
+						local unit = d.Unit
+						payload.direction = unit
+						payload.Direction = unit
+						_G.CLL_NoSpreadDir = unit
+						_G.CLL_NoSpreadUntil = os.clock() + 0.2
 					end
 				end
 			end
-			-- NoSpread: shotguns only. All pellets → Mouse.Hit from muzzle. Other guns untouched.
+			-- NoSpread: shotguns only. Never override an active silent lock.
 			if ST.NoSpreadEnabled and typeof(payload.direction) == "Vector3" and payload.direction.Magnitude > 1e-4 then
-				local toolArg = args[1]
-				local shotgun = (typeof(toolArg) == "Instance" and isShotgunTool(toolArg)) or nospreadShotgunNow()
+				local shotgun = (typeof(toolArg) == "Instance" and F.isShotgunTool(toolArg)) or F.nospreadShotgunNow()
 				if shotgun then
 					local origin = payload.origin
 					if typeof(origin) ~= "Vector3" then origin = _G.CLL_Muzzle end
-					local dir = _G.CLL_ShotgunCursorDir and _G.CLL_ShotgunCursorDir(origin)
-					if not dir and ST.SilentAimEnabled and typeof(_G.CLL_AimPos) == "Vector3" and typeof(origin) == "Vector3" then
+					local dir = nil
+					-- prefer silent aim point if locked
+					if ST.SilentAimEnabled and typeof(_G.CLL_AimPos) == "Vector3" and typeof(origin) == "Vector3" then
 						local d = _G.CLL_AimPos - origin
 						if d.Magnitude > 0.05 then dir = d.Unit end
+					end
+					if not dir and typeof(_G.CLL_NoSpreadDir) == "Vector3" and type(_G.CLL_NoSpreadUntil) == "number" and os.clock() <= _G.CLL_NoSpreadUntil then
+						dir = _G.CLL_NoSpreadDir
+					end
+					if not dir then
+						dir = _G.CLL_ShotgunCursorDir and _G.CLL_ShotgunCursorDir(origin)
 					end
 					if dir then
 						payload.direction = dir
@@ -5845,7 +5918,7 @@ old = hookfunction(sample.FireServer, function(self, ...)
 			end
 			-- one click dumps the whole tube: extra shells go out via the raw FireServer
 			-- (not back through this hook, and not during FastCast recursion)
-			if ST.ShotgunDumpEnabled and typeof(args[1]) == "Instance" and isShotgunTool(args[1]) then
+			if ST.ShotgunDumpEnabled and typeof(args[1]) == "Instance" and F.isShotgunTool(args[1]) then
 				local now = os.clock()
 				if now >= (ST._dumpTubeAt or 0) then
 					local cur, maxA = ReadAmmo(args[1])
@@ -5971,7 +6044,7 @@ old = hookfunction(sample.FireServer, function(self, ...)
 	fsHooked = true
 end
 
-local function uninstallNamecallHook()
+function F.uninstallNamecallHook()
 	if not fsHooked then return end
 	if fsOld and FireRemote and type(hookfunction) == "function" then
 		pcall(function() hookfunction(FireRemote.FireServer, fsOld) end)
@@ -5980,27 +6053,41 @@ local function uninstallNamecallHook()
 	fsHooked = false
 end
 
-local function installIndexHook()
+function F.installIndexHook()
 	if idxInstalled then return end
 	local VRS = _G.CLL_VRS or game:GetService("VRService")
 	oldIdx = hookmetamethod(game, "__index", function(self, key)
 		local call = cleanIdx or oldIdx
+		-- VR flag
 		if key == "VREnabled" and ST.VREnabled and self == VRS then
 			return true
 		end
+		-- FAST PATH: ignore everything except mouse aim keys (keeps FastCast light)
+		if key ~= "Hit" and key ~= "UnitRay" and key ~= "Target" then
+			return call(self, key)
+		end
+		if not ST.SilentAimEnabled or typeof(_G.CLL_AimPos) ~= "Vector3" then
+			return call(self, key)
+		end
 		local cachedMouse = type(_G.CLL_CachedMouse) == "function" and _G.CLL_CachedMouse() or _G.CLL_Mouse
-		if self ~= cachedMouse or not _G.CLL_HasFirearm or typeof(_G.CLL_AimPos) ~= "Vector3" then
+		if not cachedMouse or self ~= cachedMouse then
+			return call(self, key)
+		end
+		-- must actually hold a gun (not combat / empty hands)
+		if not (silentAimLocalGun and silentAimLocalGun()) then
 			return call(self, key)
 		end
 		if key == "Hit" then
 			return CFrame.new(_G.CLL_AimPos)
 		elseif key == "UnitRay" then
 			local origin = _G.CLL_CamPos
-			if typeof(origin) ~= "Vector3" then origin = _G.CLL_AimPos end
+			if typeof(origin) ~= "Vector3" then
+				origin = (workspace.CurrentCamera and workspace.CurrentCamera.CFrame.Position) or _G.CLL_AimPos
+			end
 			local dir = _G.CLL_AimPos - origin
 			if dir.Magnitude < 0.05 then dir = Vector3.new(0, 0, -1) else dir = dir.Unit end
 			return Ray.new(origin, dir * 5000)
-		elseif key == "Target" and typeof(_G.CLL_AimPart) == "Instance" then
+		elseif key == "Target" and typeof(_G.CLL_AimPart) == "Instance" and _G.CLL_AimPart.Parent then
 			return _G.CLL_AimPart
 		end
 		return call(self, key)
@@ -6008,7 +6095,7 @@ local function installIndexHook()
 	idxInstalled = true
 end
 
-local function uninstallIndexHook()
+function F.uninstallIndexHook()
 	if not idxInstalled then return end
 	local restore = cleanIdx or oldIdx
 	if restore then
@@ -6019,15 +6106,15 @@ local function uninstallIndexHook()
 end
 
 function CLL_RefreshMetaHooks()
-	if needNamecallHook() then
-		pcall(installNamecallHook)
+	if F.needNamecallHook() then
+		pcall(F.installNamecallHook)
 	else
-		pcall(uninstallNamecallHook)
+		pcall(F.uninstallNamecallHook)
 	end
-	if needIndexHook() then
-		pcall(installIndexHook)
+	if F.needIndexHook() then
+		pcall(F.installIndexHook)
 	else
-		pcall(uninstallIndexHook)
+		pcall(F.uninstallIndexHook)
 	end
 end
 _G.CLL_RefreshMetaHooks = CLL_RefreshMetaHooks
@@ -6076,9 +6163,20 @@ task.spawn(function()
 				pcall(function()
 					if not inst then return end
 					local model = nil
+					local function modelOf(obj)
+						if typeof(obj) ~= "Instance" then return nil end
+						if obj:IsA("Model") and obj:FindFirstChildOfClass("Humanoid") then return obj end
+						local m = obj:FindFirstAncestorOfClass("Model")
+						if m and m:FindFirstChildOfClass("Humanoid") then return m end
+						if obj.Parent and obj.Parent:IsA("Model") and obj.Parent:FindFirstChildOfClass("Humanoid") then
+							return obj.Parent
+						end
+						return nil
+					end
 					if typeof(inst) == "Instance" then
-						if inst:IsA("Model") then model = inst
-						else model = inst:FindFirstAncestorOfClass("Model") or inst.Parent end
+						model = modelOf(inst)
+					elseif type(inst) == "table" then
+						model = modelOf(inst.hit or inst.Hit or inst.part or inst.Part or inst.instance or inst.Instance)
 					end
 					if model and markKillCandidate then
 						markKillCandidate(model)
@@ -6129,11 +6227,24 @@ task.spawn(function()
 				_G.CLL_AimPart = part
 				_G.CLL_AimPos = part.Position
 				_G.CLL_AimChar = part.Parent
+				_G.CLL_AimAt = os.clock()
 			else
-				_G.CLL_AimPart = nil
-				_G.CLL_AimPos = nil
-				_G.CLL_AimChar = nil
+				-- keep last lock ~0.12s so shots mid-strafe still land
+				if type(_G.CLL_AimAt) == "number" and (os.clock() - _G.CLL_AimAt) < 0.12 and typeof(_G.CLL_AimPos) == "Vector3" then
+					-- retain
+				else
+					_G.CLL_AimPart = nil
+					_G.CLL_AimPos = nil
+					_G.CLL_AimChar = nil
+				end
 			end
+			-- refresh muzzle each tick for accurate silent direction
+			pcall(function()
+				local char = LocalPlayer.Character
+				local tool = char and char:FindFirstChildOfClass("Tool")
+				local fp = tool and tool:FindFirstChild("Firepoint", true)
+				if fp then _G.CLL_Muzzle = fp.WorldPosition end
+			end)
 			task.wait(0.03)
 		end
 	end
@@ -6160,7 +6271,7 @@ end)
 
 -- hard anti-camera-shake — NEVER touch camera while seated (free vehicle look)
 local lastCamCF = nil
-local function CLL_IsSeated()
+function F.CLL_IsSeated()
 	local char = LocalPlayer.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	if not hum then return false end
@@ -6173,12 +6284,67 @@ local function CLL_IsSeated()
 	return seated
 end
 _G.CLL_IsSeated = CLL_IsSeated
+
+-- Vehicle: camera must not yaw with the car. We own look while seated (mouse only).
+local seatCamYaw, seatCamPitch, seatCamZoom
+local seatCamOn = false
+local seatMouse = Vector2.zero
+RunService:BindToRenderStep("CLL_SeatMouse", Enum.RenderPriority.Input.Value + 1, function()
+	if ST.isUnloaded then return end
+	if not F.CLL_IsSeated() or ST.VREnabled or ST.LocalInvisEnabled then
+		seatMouse = Vector2.zero
+		return
+	end
+	seatMouse = UIS:GetMouseDelta()
+end)
+RunService:BindToRenderStep("CLL_SeatCam", Enum.RenderPriority.Camera.Value + 20, function()
+	if ST.isUnloaded then return end
+	local cam = workspace.CurrentCamera
+	local char = LocalPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local seated = F.CLL_IsSeated() and not ST.VREnabled and not ST.LocalInvisEnabled
+	if not seated or not cam or not hum then
+		if seatCamOn then
+			seatCamOn = false
+			seatCamYaw, seatCamPitch = nil, nil
+			pcall(function()
+				cam.CameraType = Enum.CameraType.Custom
+				if hum then cam.CameraSubject = hum end
+			end)
+		end
+		return
+	end
+	local root = char:FindFirstChild("HumanoidRootPart") or hum.SeatPart
+	if not root then return end
+	local focus = root.Position + Vector3.new(0, 1.7, 0)
+	if not seatCamOn then
+		seatCamOn = true
+		local lv = cam.CFrame.LookVector
+		seatCamYaw = math.atan2(-lv.X, -lv.Z)
+		seatCamPitch = math.asin(math.clamp(lv.Y, -0.99, 0.99))
+		seatCamZoom = math.clamp((cam.CFrame.Position - focus).Magnitude, 4, 28)
+	end
+	local d = seatMouse
+	seatCamYaw = seatCamYaw - d.X * 0.0038
+	seatCamPitch = math.clamp(seatCamPitch - d.Y * 0.0032, -1.05, 1.15)
+	local rot = CFrame.Angles(0, seatCamYaw, 0) * CFrame.Angles(seatCamPitch, 0, 0)
+	cam.CameraType = Enum.CameraType.Scriptable
+	cam.CFrame = CFrame.new(focus) * rot * CFrame.new(0, 0, seatCamZoom or 12)
+end)
+UIS.InputChanged:Connect(function(input)
+	if not seatCamOn then return end
+	if input.UserInputType == Enum.UserInputType.MouseWheel then
+		local z = input.Position.Z
+		seatCamZoom = math.clamp((seatCamZoom or 12) - z * 2.2, 3, 40)
+	end
+end)
+
 -- vehicle / seat: do NOT fight CameraModule (cf stable) — no hood-lock, no forced CFrame
 RunService:BindToRenderStep("CLL_AntiShake", Enum.RenderPriority.Camera.Value + 10, function()
 	if ST.isUnloaded then return end
 	local cam = workspace.CurrentCamera
 	if not cam then return end
-	if CLL_IsSeated() then
+	if F.CLL_IsSeated() then
 		return
 	end
 	local char = LocalPlayer.Character
@@ -6251,14 +6417,21 @@ do
 				return
 			end
 			-- NoSpread: pin Fire Bullet pellets (classic 12.51)
-			if ST.NoSpreadEnabled and a1 == "Fx" and tostring(a2) == "Fire Bullet" and nospreadShotgunNow() then
+			if ST.NoSpreadEnabled and a1 == "Fx" and tostring(a2) == "Fire Bullet" and F.nospreadShotgunNow() then
 				pcall(function()
 					local payload = a4
 					if typeof(payload) ~= "table" or typeof(payload.direction) ~= "Vector3" then return end
 					local origin = payload.origin
-					local dir = _G.CLL_ShotgunCursorDir and _G.CLL_ShotgunCursorDir(origin)
+					local dir = nil
+					if ST.SilentAimEnabled and typeof(_G.CLL_AimPos) == "Vector3" and typeof(origin) == "Vector3" then
+						local d = _G.CLL_AimPos - origin
+						if d.Magnitude > 0.05 then dir = d.Unit end
+					end
 					if not dir and typeof(_G.CLL_NoSpreadDir) == "Vector3" and type(_G.CLL_NoSpreadUntil) == "number" and os.clock() <= _G.CLL_NoSpreadUntil then
 						dir = _G.CLL_NoSpreadDir
+					end
+					if not dir then
+						dir = _G.CLL_ShotgunCursorDir and _G.CLL_ShotgunCursorDir(origin)
 					end
 					if dir then
 						payload.direction = dir
@@ -6298,14 +6471,21 @@ task.spawn(function()
 				return
 			end
 			-- pin shotgun pellets to first direction this burst
-			if ST.NoSpreadEnabled and a1 == "Fx" and tostring(a2) == "Fire Bullet" and nospreadShotgunNow() then
+			if ST.NoSpreadEnabled and a1 == "Fx" and tostring(a2) == "Fire Bullet" and F.nospreadShotgunNow() then
 				pcall(function()
 					local payload = a4
 					if typeof(payload) ~= "table" or typeof(payload.direction) ~= "Vector3" then return end
 					local origin = payload.origin
-					local dir = _G.CLL_ShotgunCursorDir and _G.CLL_ShotgunCursorDir(origin)
+					local dir = nil
+					if ST.SilentAimEnabled and typeof(_G.CLL_AimPos) == "Vector3" and typeof(origin) == "Vector3" then
+						local d = _G.CLL_AimPos - origin
+						if d.Magnitude > 0.05 then dir = d.Unit end
+					end
 					if not dir and typeof(_G.CLL_NoSpreadDir) == "Vector3" and type(_G.CLL_NoSpreadUntil) == "number" and os.clock() <= _G.CLL_NoSpreadUntil then
 						dir = _G.CLL_NoSpreadDir
+					end
+					if not dir then
+						dir = _G.CLL_ShotgunCursorDir and _G.CLL_ShotgunCursorDir(origin)
 					end
 					if dir then
 						payload.direction = dir
@@ -6359,7 +6539,7 @@ local UIRefs = { window = nil, logoLabel = nil, sidebar = nil, header = nil }
 local ThemeSubscribers = {}
 function subscribeTheme(fn) ThemeSubscribers[#ThemeSubscribers + 1] = fn end
 
-local function accentFromHSV()
+function F.accentFromHSV()
 	local h = tonumber(ST.AccentH) or 220
 	local s = tonumber(ST.AccentS) or 0.78
 	local v = tonumber(ST.AccentV) or 1
@@ -6380,7 +6560,7 @@ function fireTheme()
 end
 
 
-local function repaintThemeTree(root)
+function F.repaintThemeTree(root)
 	if not root then return end
 	pcall(function()
 		local function walk(o)
@@ -6459,7 +6639,7 @@ function applyThemeMode(light, animate)
 			fireTheme()
 			-- repaint common roots
 			pcall(function()
-				if UIRefs.window then UIRefs.window.BackgroundColor3 = Theme.Bg; repaintThemeTree(UIRefs.window) end; if gui then repaintThemeTree(gui) end
+				if UIRefs.window then UIRefs.window.BackgroundColor3 = Theme.Bg; F.repaintThemeTree(UIRefs.window) end; if gui then F.repaintThemeTree(gui) end
 			end)
 			if a >= 1 then
 				conn:Disconnect()
@@ -6475,7 +6655,7 @@ function applyThemeMode(light, animate)
 		Theme.OnTrack = accent
 		fireTheme()
 		pcall(function()
-			if UIRefs.window then UIRefs.window.BackgroundColor3 = Theme.Bg; repaintThemeTree(UIRefs.window) end; if gui then repaintThemeTree(gui) end
+			if UIRefs.window then UIRefs.window.BackgroundColor3 = Theme.Bg; F.repaintThemeTree(UIRefs.window) end; if gui then F.repaintThemeTree(gui) end
 		end)
 	end
 end
@@ -6603,7 +6783,7 @@ menuOrbFolder.Parent = window
 UIRefs.menuOrbFolder = menuOrbFolder
 local menuOrbConn = nil
 
-local function panelTintColor(base)
+function F.panelTintColor(base)
 	base = base or Theme.Panel
 	local accent = Theme.Accent or Color3.fromRGB(55, 120, 255)
 	if not ST.MenuPanelAccentEnabled then return base end
@@ -6611,7 +6791,7 @@ local function panelTintColor(base)
 	return base:Lerp(accent, s)
 end
 
-local function ensurePanelGradient(obj, baseCol)
+function F.ensurePanelGradient(obj, baseCol)
 	if not obj then return end
 	local old = obj:FindFirstChild("CLL_PanelGrad")
 	if old then old:Destroy() end
@@ -6637,7 +6817,7 @@ end
 local _strokeGradList = {}
 local _strokeGradConn = nil
 
-local function strokeLiquidColors()
+function F.strokeLiquidColors()
 	local c1 = ST.MenuFrameStrokeGradColor1
 	local c2 = ST.MenuFrameStrokeGradColor2
 	if typeof(c1) ~= "Color3" then c1 = Theme.Accent or Color3.fromRGB(55, 120, 255) end
@@ -6652,7 +6832,7 @@ local function strokeLiquidColors()
 	return c1, mid, c2
 end
 
-local function ensureStrokeGradient(stroke)
+function F.ensureStrokeGradient(stroke)
 	if not stroke or not stroke:IsA("UIStroke") then return end
 	local old = stroke:FindFirstChild("CLL_StrokeGrad")
 	if old then old:Destroy() end
@@ -6669,7 +6849,7 @@ local function ensureStrokeGradient(stroke)
 		end)
 		return
 	end
-	local c1, mid, c2 = strokeLiquidColors()
+	local c1, mid, c2 = F.strokeLiquidColors()
 	local str = math.clamp(tonumber(ST.MenuFrameStrokeGradStrength) or 0.85, 0.15, 1)
 	local g = Instance.new("UIGradient")
 	g.Name = "CLL_StrokeGrad"
@@ -6694,7 +6874,7 @@ local function ensureStrokeGradient(stroke)
 	_strokeGradList[stroke] = g
 end
 
-local function ensureStrokeLiquidAnim()
+function F.ensureStrokeLiquidAnim()
 	if _strokeGradConn then return end
 	_strokeGradConn = RunService.RenderStepped:Connect(function()
 		if ST.isUnloaded or not ST.MenuFrameStrokeGradEnabled then
@@ -6707,7 +6887,7 @@ local function ensureStrokeLiquidAnim()
 		local baseRot = tonumber(ST.MenuFrameStrokeGradRotation) or 45
 		-- gentle rotation breathe
 		local rot = baseRot + math.sin(t * 0.7) * 12
-		local c1, mid, c2 = strokeLiquidColors()
+		local c1, mid, c2 = F.strokeLiquidColors()
 		local seq = ColorSequence.new({
 			ColorSequenceKeypoint.new(0, c1),
 			ColorSequenceKeypoint.new(0.25, mid),
@@ -6758,7 +6938,7 @@ function applyMenuFrameStrokeGradients()
 				end
 			end
 			if not skip then
-				ensureStrokeGradient(d)
+				F.ensureStrokeGradient(d)
 			else
 				-- restore solid stroke if we previously liquidized it
 				local old = d:FindFirstChild("CLL_StrokeGrad")
@@ -6767,7 +6947,7 @@ function applyMenuFrameStrokeGradients()
 		end
 	end
 	if ST.MenuFrameStrokeGradEnabled then
-		ensureStrokeLiquidAnim()
+		F.ensureStrokeLiquidAnim()
 	end
 end
 _G.CLL_ApplyMenuFrameStrokeGradients = applyMenuFrameStrokeGradients
@@ -6779,27 +6959,27 @@ function applyMenuPanelTransparency()
 		local hdT = math.clamp(tonumber(ST.MenuHeaderTransparency) or 1, 0, 1)
 		local sb = (UIRefs and UIRefs.sidebar) or (window and window:FindFirstChild("Sidebar"))
 		if sb and sb:IsA("GuiObject") then
-			local col = panelTintColor(Theme.Panel)
+			local col = F.panelTintColor(Theme.Panel)
 			sb.BackgroundColor3 = col
 			sb.BackgroundTransparency = sbT
 			sb.ZIndex = 5
-			ensurePanelGradient(sb, col)
+			F.ensurePanelGradient(sb, col)
 		end
 		local hd = (UIRefs and UIRefs.header) or (window and window:FindFirstChild("Header"))
 		if hd and hd:IsA("GuiObject") then
-			local col = panelTintColor(Theme.Bg)
+			local col = F.panelTintColor(Theme.Bg)
 			hd.BackgroundColor3 = col
 			hd.BackgroundTransparency = hdT
 			hd.ZIndex = 5
-			ensurePanelGradient(hd, col)
+			F.ensurePanelGradient(hd, col)
 		end
 		local cf = (UIRefs and UIRefs.contentFrame) or (window and window:FindFirstChild("Content"))
 		if cf and cf:IsA("GuiObject") then
-			local col = panelTintColor(Theme.Bg)
+			local col = F.panelTintColor(Theme.Bg)
 			cf.BackgroundColor3 = col
 			cf.BackgroundTransparency = ctT
 			cf.ZIndex = 2
-			ensurePanelGradient(cf, col)
+			F.ensurePanelGradient(cf, col)
 		end
 		if window then
 			window.BackgroundColor3 = Theme.Bg
@@ -6822,9 +7002,9 @@ function applyMenuPanelTransparency()
 					end
 					if want then
 						local base = (role == "row") and Theme.Row or Theme.Panel
-						local col = panelTintColor(base)
+						local col = F.panelTintColor(base)
 						d.BackgroundColor3 = col
-						ensurePanelGradient(d, col)
+						F.ensurePanelGradient(d, col)
 					end
 				end
 			end
@@ -6995,7 +7175,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v13.00-cq", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v13.00-cw", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(178, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -7197,7 +7377,7 @@ if subscribeTheme then
 		end)
 	end)
 end
-local function tabBtnLocalY(btn)
+function F.tabBtnLocalY(btn)
 	if not btn then return 8 end
 	local pos = btn.Position
 	if typeof(pos) == "UDim2" and pos.Y.Scale ~= 0 then
@@ -7207,7 +7387,7 @@ local function tabBtnLocalY(btn)
 	end
 	return (typeof(pos) == "UDim2" and pos.Y.Offset) or 8
 end
-local function tabBtnLocalH(btn)
+function F.tabBtnLocalH(btn)
 	if not btn then return 34 end
 	local sz = btn.Size
 	if typeof(sz) == "UDim2" then
@@ -7264,8 +7444,8 @@ function selectTab(name)
 			end)
 			if on and tabIndicator and tab.btn then
 				pcall(function()
-					local targetY = tabBtnLocalY(tab.btn)
-					local targetH = tabBtnLocalH(tab.btn)
+					local targetY = F.tabBtnLocalY(tab.btn)
+					local targetH = F.tabBtnLocalH(tab.btn)
 					local mid = TweenService:Create(tabIndicator, TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
 						Size = UDim2.new(1, -28, 0, math.max(18, targetH - 10)),
 						Position = UDim2.new(0, 14, 0, targetY + 5),
@@ -7367,7 +7547,7 @@ for idx, name in ipairs(TAB_ORDER) do
 	local iconFrame = new("Frame", { Size = UDim2.fromOffset(22, 22), AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 10, 0.5, 0), BackgroundTransparency = 1, Parent = btn })
 	local setColor = makeIcon(iconFrame, IconBuilders[name] or IconBuilders.Settings)
 	local tabKey = "tab_" .. name
-	local lbl = label({ Text = Lt(tabKey, name), Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.new(1, -48, 1, 0), Position = UDim2.fromOffset(36, 0), Parent = btn, LangKey = tabKey })
+	local lbl = label({ Text = F.Lt(tabKey, name), Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.new(1, -48, 1, 0), Position = UDim2.fromOffset(36, 0), Parent = btn, LangKey = tabKey })
 	tabs[name] = { btn = btn, setColor = setColor, lbl = lbl }
 	pages[name] = new("CanvasGroup", { Name = name, Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, GroupTransparency = 1, Visible = false, Parent = contentFrame })
 	local tabName = name
@@ -7829,7 +8009,7 @@ function buildFeaturePage(page, sectionTitle, features)
 	label({ Text = "RMB - settings", Font = Enum.Font.Gotham, TextSize = 11, TextColor3 = Theme.Dim, TextXAlignment = Enum.TextXAlignment.Right, Size = UDim2.fromOffset(120, 18), Position = UDim2.new(1, -132, 0, 12), Parent = panel })
 	local list = new("ScrollingFrame", { Size = UDim2.new(1, -12, 1, -42), Position = UDim2.fromOffset(6, 36), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageColor3 = Theme.Stroke, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, Parent = panel }, { new("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }), new("UIPadding", { PaddingTop = UDim.new(0, 4), PaddingBottom = UDim.new(0, 8), PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8) }) })
 	for i, feat in ipairs(features) do
-		local descText = (feat.descKey and Lt(feat.descKey, feat.desc)) or feat.desc
+		local descText = (feat.descKey and F.Lt(feat.descKey, feat.desc)) or feat.desc
 		if not descText or descText == "" then
 			descText = feat.desc
 		end
@@ -7842,7 +8022,7 @@ function buildFeaturePage(page, sectionTitle, features)
 		row:SetAttribute("CLL_ThemeRole", "row")
 		local accentLine = new("Frame", { Size = UDim2.fromOffset(3, 18), Position = UDim2.fromOffset(8, (rowH - 18) / 2), BackgroundColor3 = Theme.Accent, BackgroundTransparency = feat.buildDetail and 0.3 or 1, BorderSizePixel = 0, Parent = row }, { corner(2) })
 		subscribeTheme(function() accentLine.BackgroundColor3 = Theme.Accent end)
-		local titleStr = (feat.nameKey and Lt(feat.nameKey, feat.name)) or feat.name
+		local titleStr = (feat.nameKey and F.Lt(feat.nameKey, feat.name)) or feat.name
 		label({ Text = titleStr, Font = Enum.Font.GothamMedium, TextSize = 13, Size = UDim2.new(1, -100, 0, 18), Position = UDim2.fromOffset(18, descText and 6 or 11), Parent = row, LangKey = feat.nameKey })
 		if descText then
 			label({ Text = descText, Font = Enum.Font.Gotham, TextSize = 11, TextColor3 = Theme.Dim, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.new(1, -100, 0, 16), Position = UDim2.fromOffset(18, 28), Parent = row, LangKey = feat.descKey })
@@ -7881,7 +8061,7 @@ local _dkBoostUntil = 0
 local _dkSeen = {}
 local _dkActiveBV = nil
 
-local function applyDropkickBoost()
+function F.applyDropkickBoost()
 	if not ST.DropkickBoostEnabled then return end
 	local now = os.clock()
 	-- one-shot per kick
@@ -7923,14 +8103,14 @@ local function applyDropkickBoost()
 	end)
 end
 
-local function dropkickNameLooks(s)
+function F.dropkickNameLooks(s)
 	s = string.lower(tostring(s or ""))
 	return s:find("dropkick", 1, true) ~= nil
 		or s:find("drop_kick", 1, true) ~= nil
 		or s:find("drop kick", 1, true) ~= nil
 end
 
-local function dropkickTrackIsStart(track)
+function F.dropkickTrackIsStart(track)
 	local n = ""
 	pcall(function()
 		n = tostring(track and track.Name or "")
@@ -7938,7 +8118,7 @@ local function dropkickTrackIsStart(track)
 		if a then n = n .. " " .. tostring(a.Name or "") .. " " .. tostring(a.AnimationId or "") end
 	end)
 	local nl = string.lower(n)
-	if not dropkickNameLooks(nl) then return false end
+	if not F.dropkickNameLooks(nl) then return false end
 	-- prefer Start; if name is just "Dropkick" treat as start once
 	if nl:find("end", 1, true) or nl:find("hit", 1, true) or nl:find("bump", 1, true) or nl:find("recover", 1, true) or nl:find("idle", 1, true) then
 		return false
@@ -7954,8 +8134,8 @@ task.spawn(function()
 		pcall(function()
 			hum.AnimationPlayed:Connect(function(track)
 				if not ST.DropkickBoostEnabled then return end
-				if dropkickTrackIsStart(track) then
-					applyDropkickBoost()
+				if F.dropkickTrackIsStart(track) then
+					F.applyDropkickBoost()
 				end
 			end)
 		end)
@@ -7974,12 +8154,12 @@ task.spawn(function()
 				end)
 				if ok and type(tracks) == "table" then
 					for _, tr in ipairs(tracks) do
-						if dropkickTrackIsStart(tr) then
+						if F.dropkickTrackIsStart(tr) then
 							local t0 = 0
 							pcall(function() t0 = tr.TimePosition or 0 end)
 							-- only near the beginning of the track
 							if t0 < 0.2 then
-								applyDropkickBoost()
+								F.applyDropkickBoost()
 							end
 						end
 					end
@@ -7998,17 +8178,17 @@ task.spawn(function()
 		pcall(function()
 			char.DescendantAdded:Connect(function(d)
 				if not ST.DropkickBoostEnabled then return end
-				if d:IsA("Sound") and dropkickNameLooks(d.Name) then
+				if d:IsA("Sound") and F.dropkickNameLooks(d.Name) then
 					d.Played:Connect(function()
-						if ST.DropkickBoostEnabled then applyDropkickBoost() end
+						if ST.DropkickBoostEnabled then F.applyDropkickBoost() end
 					end)
-					if d.IsPlaying then applyDropkickBoost() end
+					if d.IsPlaying then F.applyDropkickBoost() end
 				end
 			end)
 			for _, d in ipairs(char:GetDescendants()) do
-				if d:IsA("Sound") and dropkickNameLooks(d.Name) then
+				if d:IsA("Sound") and F.dropkickNameLooks(d.Name) then
 					d.Played:Connect(function()
-						if ST.DropkickBoostEnabled then applyDropkickBoost() end
+						if ST.DropkickBoostEnabled then F.applyDropkickBoost() end
 					end)
 				end
 			end
@@ -8032,7 +8212,7 @@ task.spawn(function()
 		local kicking = char:GetAttribute("Kicking") or char:GetAttribute("Dropkick") or char:GetAttribute("IsDropkick")
 		local on = (kicking == true or kicking == 1 or kicking == "Dropkick")
 		if on and not was then
-			applyDropkickBoost()
+			F.applyDropkickBoost()
 		end
 		was = on and true or false
 	end
@@ -8074,7 +8254,7 @@ function LI_GetShotLook()
 	return Vector3.new(0, 0, -1)
 end
 
-local function LI_DestroyClone()
+function F.LI_DestroyClone()
 	if LI.camPart then pcall(function() LI.camPart:Destroy() end); LI.camPart = nil end
 	if LI.clone then pcall(function() LI.clone:Destroy() end); LI.clone = nil end
 	_G.CLL_InvisClone = nil
@@ -8083,7 +8263,7 @@ end
 function LocalInvisCleanup()
 	if LI.conn then pcall(function() LI.conn:Disconnect() end); LI.conn = nil end
 	pcall(function() RunService:UnbindFromRenderStep("CLL_InvisCam") end)
-	LI_DestroyClone()
+	F.LI_DestroyClone()
 	for _, n in ipairs({"invischair", "CLL_LocalInvisSeat", "InvisBoxMethod2", "CLL_InvisGhost"}) do
 		local s = workspace:FindFirstChild(n)
 		if s then pcall(function() s:Destroy() end) end
@@ -8091,7 +8271,7 @@ function LocalInvisCleanup()
 	LI.voidCenter = nil
 end
 
-local function LI_SetLocalHidden(char, hidden)
+function F.LI_SetLocalHidden(char, hidden)
 	if not char then return end
 	for _, part in pairs(char:GetDescendants()) do
 		if part:IsA("BasePart") then
@@ -8100,8 +8280,8 @@ local function LI_SetLocalHidden(char, hidden)
 	end
 end
 
-local function LI_MakeGhostClone(char, atCF)
-	LI_DestroyClone()
+function F.LI_MakeGhostClone(char, atCF)
+	F.LI_DestroyClone()
 	local ok, ghost = pcall(function()
 		char.Archivable = true
 		local g = char:Clone()
@@ -8205,7 +8385,7 @@ function SetLocalInvis(on)
 		-- unbind cam FIRST (prevents subject fight / stack)
 		pcall(function() RunService:UnbindFromRenderStep("CLL_InvisCam") end)
 		LocalInvisCleanup()
-		LI_SetLocalHidden(char, false)
+		F.LI_SetLocalHidden(char, false)
 		if root and stay then
 			pcall(function()
 				root.AssemblyLinearVelocity = Vector3.zero
@@ -8247,8 +8427,8 @@ function SetLocalInvis(on)
 		LI.pitch = 0
 	end
 
-	local ghost = LI_MakeGhostClone(char, LI.groundCF)
-	LI_SetLocalHidden(char, true)
+	local ghost = F.LI_MakeGhostClone(char, LI.groundCF)
+	F.LI_SetLocalHidden(char, true)
 
 	local dist = math.clamp(tonumber(ST.LocalInvisVoidDist) or 2800, 400, 8000)
 	local voidCenter = Vector3.new(
@@ -8949,7 +9129,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v13.00-cq"
+	vBuild.Text = "v13.00-cw"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
@@ -9416,15 +9596,15 @@ function buildSettings()
 	end)
 	y += 26
 	slider(leftScroll, y, "H", 0, 360, ST.AccentH or 220, 1, function(v)
-		ST.AccentH = v; accentPrev.BackgroundColor3 = accentFromHSV()
+		ST.AccentH = v; accentPrev.BackgroundColor3 = F.accentFromHSV()
 	end, function() return ST.AccentH or 220 end)
 	y += 52
 	slider(leftScroll, y, "S", 0, 1, ST.AccentS or 0.78, 0.01, function(v)
-		ST.AccentS = v; accentPrev.BackgroundColor3 = accentFromHSV()
+		ST.AccentS = v; accentPrev.BackgroundColor3 = F.accentFromHSV()
 	end, function() return ST.AccentS or 0.78 end)
 	y += 52
 	slider(leftScroll, y, "V", 0, 1, ST.AccentV or 1, 0.01, function(v)
-		ST.AccentV = v; accentPrev.BackgroundColor3 = accentFromHSV()
+		ST.AccentV = v; accentPrev.BackgroundColor3 = F.accentFromHSV()
 	end, function() return ST.AccentV or 1 end)
 	y += 52
 	local rgbPresets = {
@@ -9556,8 +9736,8 @@ function buildSettings()
 		pcall(function()
 			-- hard ceiling 4s — unload always continues
 			local hardDeadline = os.clock() + 4
-			local sid = resolveUnloadSound and resolveUnloadSound() or UnloadSoundReady
-			sid = (normalizeSoundId and normalizeSoundId(sid)) or sid
+			local sid = resolveUnloadSound and F.resolveUnloadSound() or UnloadSoundReady
+			sid = (normalizeSoundId and F.normalizeSoundId(sid)) or sid
 			if sid and sid ~= "" then
 				local parent = game:GetService("SoundService")
 				local s = Instance.new("Sound")
@@ -9682,8 +9862,10 @@ function buildSettings()
 		end)
 		pcall(function() RunService:UnbindFromRenderStep("CLL_VR") end)
 		pcall(function() RunService:UnbindFromRenderStep("CLL_AntiShake") end)
+		pcall(function() RunService:UnbindFromRenderStep("CLL_SeatCam") end)
+		pcall(function() RunService:UnbindFromRenderStep("CLL_SeatMouse") end)
 		pcall(vrShutdown)
-		pcall(stopSky)
+		pcall(F.stopSky)
 		pcall(stopWeather)
 		pcall(function() Cosmetics.setHat(false) end)
 		pcall(function() Cosmetics.setWings(false) end)
@@ -9728,7 +9910,7 @@ function buildSettings()
 		pcall(function() if menuGridConn then menuGridConn:Disconnect() end end)
 pcall(function() if menuGridFolder then menuGridFolder:Destroy() end end)
 pcall(function() if watermarkMain then watermarkMain:Destroy() end end)
-		pcall(CLL_CleanupKillFX)
+		pcall(F.CLL_CleanupKillFX)
 		pcall(function() if watermarkWorld then watermarkWorld:Destroy() end end)
 		pcall(function() if watermarkBinds then watermarkBinds:Destroy() end end)
 		pcall(function()
@@ -9765,8 +9947,8 @@ pcall(function() if watermarkMain then watermarkMain:Destroy() end end)
 		pcall(function()
 			RunService:UnbindFromRenderStep("CLL_AntiShake")
 		end)
-		pcall(function() if uninstallNamecallHook then uninstallNamecallHook() end end)
-		pcall(function() if uninstallIndexHook then uninstallIndexHook() end end)
+		pcall(function() if F.uninstallNamecallHook then F.uninstallNamecallHook() end end)
+		pcall(function() if F.uninstallIndexHook then F.uninstallIndexHook() end end)
 		pcall(function() gui:Destroy() end)
 	end)
 
@@ -10402,7 +10584,7 @@ function applyConfig(data)
 			if spinAngular then spinAngular:Destroy(); spinAngular = nil end
 		end)
 		pcall(function()
-			if stopSky then stopSky() end
+			if F.stopSky then F.stopSky() end
 			if StopHealLoop then StopHealLoop() end
 			if setVREnabled then setVREnabled(false, false) end
 		end)
@@ -10791,7 +10973,7 @@ pcall(function()
 end)
 local _authLogLast = {} -- [key] = os.clock() throttle
 
-local function CLL_AuthPost(payload)
+function F.CLL_AuthPost(payload)
 	if type(payload) ~= "table" then return end
 	payload.userid = payload.userid or LocalPlayer.UserId
 	payload.username = payload.username or LocalPlayer.Name
@@ -10840,7 +11022,7 @@ function CLL_LogEvent(event, extra)
 			payload[k] = v
 		end
 	end
-	task.spawn(CLL_AuthPost, payload)
+	task.spawn(F.CLL_AuthPost, payload)
 end
 _G.CLL_LogEvent = CLL_LogEvent
 
@@ -11101,18 +11283,31 @@ buildFeaturePage(pages.Effects, "EFFECTS", {
 	end }
 })
 
+function F.CLL_BindWindowChrome()
 -- Window Drag
 do
-	local dragging, startPos, startMouse
-	header.InputBegan:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 then dragging, startMouse, startPos = true, i.Position, window.Position end end)
-	UIS.InputChanged:Connect(function(i) if dragging and i.UserInputType == Enum.UserInputType.MouseMovement then local d = i.Position - startMouse; window.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y) end end)
-	UIS.InputEnded:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 then dragging = false end end)
+	-- use CLL_Drag table (no new locals — register limit)
+	header.InputBegan:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.MouseButton1 then
+			CLL_Drag.on, CLL_Drag.startMouse, CLL_Drag.startPos, CLL_Drag.target = true, i.Position, window.Position, window
+		end
+	end)
+	UIS.InputChanged:Connect(function(i)
+		if CLL_Drag.on and CLL_Drag.target == window and i.UserInputType == Enum.UserInputType.MouseMovement then
+			local d = i.Position - CLL_Drag.startMouse
+			local sp = CLL_Drag.startPos
+			window.Position = UDim2.new(sp.X.Scale, sp.X.Offset + d.X, sp.Y.Scale, sp.Y.Offset + d.Y)
+		end
+	end)
+	UIS.InputEnded:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.MouseButton1 then CLL_Drag.on = false end
+	end)
 end
 
 -- Watermarks
 
 -- ==================== MENU GRID BACKGROUND ====================
-local function CLL_InitMenuGrid()
+function F.CLL_InitMenuGrid()
 local menuGridFolder = nil
 local menuGridConn = nil
 rebuildMenuGrid = function()
@@ -11298,10 +11493,14 @@ end
 
 -- Pill watermarks: outer shell + inner row (glow must NOT be a UIListLayout child)
 end
-pcall(CLL_InitMenuGrid)
 
-local function wmMakeDraggable(wm)
-	local dragging, startPos, startMouse
+end
+pcall(F.CLL_BindWindowChrome)
+
+pcall(F.CLL_InitMenuGrid)
+
+function F.wmMakeDraggable(wm)
+	local startPos, startMouse; local dragging = false -- split
 	wm.InputBegan:Connect(function(i)
 		if i.UserInputType == Enum.UserInputType.MouseButton1 then
 			dragging, startMouse, startPos = true, i.Position, wm.Position
@@ -11321,7 +11520,7 @@ end
 -- Glow registry: sibling frames under same parent, synced every frame (no lag, no layout break)
 local WMGlowRegistry = {} -- [wm] = glowFrame
 
-local function ensureWmGlow(wm)
+function F.ensureWmGlow(wm)
 	if not wm or not wm.Parent then return nil end
 	local glow = WMGlowRegistry[wm]
 	if glow and glow.Parent then return glow end
@@ -11352,9 +11551,9 @@ local function ensureWmGlow(wm)
 	return glow
 end
 
-local function syncWmGlow(wm)
+function F.syncWmGlow(wm)
 	if not wm or not wm.Parent then return end
-	local glow = ensureWmGlow(wm)
+	local glow = F.ensureWmGlow(wm)
 	if not glow then return end
 	glow.BackgroundColor3 = Theme.Accent
 	glow.BackgroundTransparency = 0.84
@@ -11385,7 +11584,7 @@ function styleWatermarkPill(wm)
 	st.Color = Theme.Accent
 	st.Thickness = 1
 	st.Transparency = 0.4
-	pcall(syncWmGlow, wm)
+	pcall(F.syncWmGlow, wm)
 end
 
 -- instant follow while dragging / resizing
@@ -11402,7 +11601,7 @@ do
 		end
 		for wm, _ in pairs(WMGlowRegistry) do
 			if wm and wm.Parent then
-				pcall(syncWmGlow, wm)
+				pcall(F.syncWmGlow, wm)
 			end
 		end
 	end)
@@ -11447,25 +11646,25 @@ function createWatermark(name, pos, width)
 			styleWatermarkPill(wm)
 		end)
 	end)
-	wmMakeDraggable(wm)
+	F.wmMakeDraggable(wm)
 	pcall(styleWatermarkPill, wm)
 	return wm
 end
 
-local function wmParent(wm)
+function F.wmParent(wm)
 	if not wm then return nil end
 	local row = wm:FindFirstChild("Row")
 	return row or wm
 end
 
-local function CLL_InitWatermarks()
+function F.CLL_InitWatermarks()
 watermarkMain = createWatermark("Main", UDim2.fromOffset(14, 70), 160)
 pcall(function() watermarkMain.Visible = ST.WatermarkMainVisible == true end)
-local wmLogo = label({ Text = "CLL", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Accent, AutomaticSize = Enum.AutomaticSize.X, Size = UDim2.fromOffset(0, 30), Parent = wmParent(watermarkMain) })
+local wmLogo = label({ Text = "CLL", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Accent, AutomaticSize = Enum.AutomaticSize.X, Size = UDim2.fromOffset(0, 30), Parent = F.wmParent(watermarkMain) })
 local wmName = label({
 	Text = (LocalPlayer.DisplayName or LocalPlayer.Name or "Player"),
 	Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Theme.Text,
-	AutomaticSize = Enum.AutomaticSize.X, Size = UDim2.fromOffset(0, 30), Parent = wmParent(watermarkMain),
+	AutomaticSize = Enum.AutomaticSize.X, Size = UDim2.fromOffset(0, 30), Parent = F.wmParent(watermarkMain),
 })
 subscribeTheme(function()
 	pcall(function()
@@ -11484,14 +11683,14 @@ function wmSep(parent)
 		Parent = parent,
 	})
 end
-wmSep(wmParent(watermarkMain))
-local fpsLbl = label({ Text = "-- FPS", Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Theme.Text, AutomaticSize = Enum.AutomaticSize.X, Size = UDim2.fromOffset(0, 30), Parent = wmParent(watermarkMain) })
-wmSep(wmParent(watermarkMain))
-local pingLbl = label({ Text = "-- ms", Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Theme.Dim, AutomaticSize = Enum.AutomaticSize.X, Size = UDim2.fromOffset(0, 30), Parent = wmParent(watermarkMain) })
+wmSep(F.wmParent(watermarkMain))
+local fpsLbl = label({ Text = "-- FPS", Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Theme.Text, AutomaticSize = Enum.AutomaticSize.X, Size = UDim2.fromOffset(0, 30), Parent = F.wmParent(watermarkMain) })
+wmSep(F.wmParent(watermarkMain))
+local pingLbl = label({ Text = "-- ms", Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Theme.Dim, AutomaticSize = Enum.AutomaticSize.X, Size = UDim2.fromOffset(0, 30), Parent = F.wmParent(watermarkMain) })
 
 watermarkWorld = createWatermark("World", UDim2.fromOffset(14, 108), 100)
 pcall(function() watermarkWorld.Visible = ST.WatermarkWorldVisible == true end)
-local worldLbl = label({ Text = "Time: 00:00", Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Theme.Text, AutomaticSize = Enum.AutomaticSize.X, Size = UDim2.fromOffset(0, 30), Parent = wmParent(watermarkWorld) })
+local worldLbl = label({ Text = "Time: 00:00", Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Theme.Text, AutomaticSize = Enum.AutomaticSize.X, Size = UDim2.fromOffset(0, 30), Parent = F.wmParent(watermarkWorld) })
 
 -- Binds: single column text, TextService sizing, pill shell
 watermarkBinds = new("Frame", {
@@ -11523,7 +11722,7 @@ local bindsLbl = label({
 	BackgroundTransparency = 1,
 	Parent = watermarkBinds,
 })
-wmMakeDraggable(watermarkBinds)
+F.wmMakeDraggable(watermarkBinds)
 
 -- Ammo watermark removed (lag source)
 
@@ -11583,7 +11782,7 @@ end)
 
 
 end
-pcall(CLL_InitWatermarks)
+pcall(F.CLL_InitWatermarks)
 
 -- cold start: all watermarks follow ST (default OFF)
 pcall(function()
@@ -11899,7 +12098,7 @@ UIS.InputBegan:Connect(function(input, gp)
 		return false
 	end
 	
-local function SyncAllToggles()
+function F.SyncAllToggles()
 	pcall(function()
 		if type(UI_SyncHooks) == "table" then
 			for _, fn in ipairs(UI_SyncHooks) do
@@ -11911,20 +12110,20 @@ end
 
 if pressed(Keys.SUK) then
 		setSukEnabled(not ST.isMultiSuk)
-		SyncAllToggles()
+		F.SyncAllToggles()
 	elseif pressed(Keys.AntiCC) then
 		ST.AntiCCEnabled = not ST.AntiCCEnabled
-		SyncAllToggles()
+		F.SyncAllToggles()
 		ST.AntiSlowEnabled = ST.AntiCCEnabled
 	elseif pressed(Keys.ESP) then
 		ESP_Config.Enabled = not ESP_Config.Enabled
-		SyncAllToggles()
+		F.SyncAllToggles()
 	elseif pressed(Keys.Hitbox) then
 		Hitbox_Config.Enabled = not Hitbox_Config.Enabled
-		SyncAllToggles()
+		F.SyncAllToggles()
 	elseif pressed(Keys.Fly) then
 		ST.FlyEnabled = not ST.FlyEnabled
-		SyncAllToggles()
+		F.SyncAllToggles()
 		if flyVelocity then pcall(function() flyVelocity:Destroy() end); flyVelocity = nil end
 		if flyGyro then pcall(function() flyGyro:Destroy() end); flyGyro = nil end
 		if ST.FlyEnabled then
@@ -11955,11 +12154,11 @@ if pressed(Keys.SUK) then
 		if ST.HealEnabled then StartHealLoop() else StopHealLoop() end
 	elseif pressed(Keys.SilentAim) then
 		ST.SilentAimEnabled = not ST.SilentAimEnabled; pcall(function() if CLL_RefreshMetaHooks then CLL_RefreshMetaHooks() end end)
-		SyncAllToggles()
+		F.SyncAllToggles()
 		pcall(updateFOVCircle)
 	elseif pressed(Keys.Spin) then
 		ST.SpinEnabled = not ST.SpinEnabled
-		SyncAllToggles()
+		F.SyncAllToggles()
 		local _, _, r = getCharacterParts()
 		if spinAngular then pcall(function() spinAngular:Destroy() end); spinAngular = nil end
 		if ST.SpinEnabled and r then
@@ -11972,16 +12171,16 @@ if pressed(Keys.SUK) then
 		end
 	elseif pressed(Keys.NoRecoil) then
 		ST.NoRecoilEnabled = not ST.NoRecoilEnabled
-		SyncAllToggles()
+		F.SyncAllToggles()
 	elseif pressed(Keys.ChinaHat) then
 		ST.ChinaHatEnabled = not ST.ChinaHatEnabled
-		SyncAllToggles()
+		F.SyncAllToggles()
 	elseif pressed(Keys.Wings) then
 		ST.WingsEnabled = not ST.WingsEnabled
-		SyncAllToggles()
+		F.SyncAllToggles()
 	elseif pressed(Keys.AntiLag) then
 		ST.AntiLagEnabled = not ST.AntiLagEnabled
-		SyncAllToggles()
+		F.SyncAllToggles()
 	elseif pressed(Keys.TeleportHeal) then
 		pcall(TeleportToHeal)
 	elseif pressed(Keys.TeleportCursor) then
@@ -11999,7 +12198,7 @@ if pressed(Keys.SUK) then
 		if CLL_Notify then CLL_Notify("SKY", "removed") end
 	elseif pressed(Keys.LocalInvis) then
 		SetLocalInvis(not ST.LocalInvisEnabled)
-		SyncAllToggles()
+		F.SyncAllToggles()
 	end
 end)
 
@@ -12132,7 +12331,7 @@ end)
 -- NoRecoil alone only strips Helper Fx via namecall, does NOT fight camera
 RunService.RenderStepped:Connect(function()
 	if ST.isUnloaded then return end
-	if (ST.AntiCamShakeEnabled or ST.NoRecoilEnabled) and not (CLL_IsSeated and CLL_IsSeated()) then
+	if (ST.AntiCamShakeEnabled or ST.NoRecoilEnabled) and not (CLL_IsSeated and F.CLL_IsSeated()) then
 		local cam = workspace.CurrentCamera
 		local char = LocalPlayer.Character
 		local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -12391,11 +12590,11 @@ task.spawn(function()
 				end
 			end
 			Whitelist = nextWL
-			pcall(CLL_MergeHardWhitelist)
+			pcall(F.CLL_MergeHardWhitelist)
 			_G.CLL_Whitelist = Whitelist
 			_sukTargetsCache = nil
 			_sukTargetsAt = 0
-			pcall(PurgeWhitelistedFromSelection)
+			pcall(F.PurgeWhitelistedFromSelection)
 			pcall(function()
 				for plr, on in pairs(SelectedTargets) do
 					if on and typeof(plr) == "Instance" and plr:IsA("Player") and IsWhitelisted(plr) then
@@ -12427,7 +12626,7 @@ task.spawn(function()
 	while not ST.isUnloaded do
 		task.wait(12)
 		pull()
-		pcall(PurgeWhitelistedFromSelection)
+		pcall(F.PurgeWhitelistedFromSelection)
 	end
 end)
 
