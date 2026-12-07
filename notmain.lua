@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v13.00-cw (silent Mouse.Hit restore)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v13.00-df (free seat cam: Humanoid subject)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -80,7 +80,7 @@ local ST = {
 	AntiFlashEnabled = false,
 	AntiFlashBlockKill = true,
 	AntiFlashBlockBang = true,
-	KillHighlightEnabled = true,
+	KillHighlightEnabled = false,
 	KillHighlightDuration = 0.55,
 	KillHighlightFade = 0.65,
 	KillHighlightColor = Color3.fromRGB(40, 160, 255),
@@ -238,7 +238,7 @@ local ST = {
 	MenuSidebarTransparency = 0,
 	MenuContentTransparency = 1,
 	MenuHeaderTransparency = 1,
-	DamageNumbersEnabled = true,
+	DamageNumbersEnabled = false,
 	DamageNumbersScale = 1,
 	DamageNumbersDuration = 0.95,
 	DamageNumbersBounce = 1.15,
@@ -5759,8 +5759,8 @@ function F.needNamecallHook()
 end
 
 function F.needIndexHook()
-	-- Silent needs Mouse.Hit / UnitRay rewrite (v12.51 path). Keep it narrow:
-	-- only Hit/UnitRay/Target + VREnabled so FastCast property spam stays cheap.
+	-- Silent spoofs Mouse.Hit / UnitRay / Target. That is __index, not Raycast.
+	-- Global __namecall is what overflowed FastCast. Do not install it for aim.
 	return ST.VREnabled or ST.SilentAimEnabled
 end
 
@@ -5797,82 +5797,97 @@ function F.nospreadShotgunNow()
 	return tool and F.isShotgunTool(tool) or false
 end
 
-local fsHooked = false
+local fsHooked = false -- legacy flag, unused (namecall uses ncInstalled)
 local fsOld = nil
 
+-- CF-style: real __namecall. hookfunction(FireServer) does NOT see :FireServer() on most executors,
+-- so silent / nospread / norecoil never ran. Filter method early so Raycast only pays one cheap pass-through.
 function F.installNamecallHook()
-	if fsHooked then return end
-	if type(hookfunction) ~= "function" then
-		-- never fall back to hookmetamethod(game, "__namecall"):
-		-- that wraps Raycast inside FastCast.SimulateCast → C stack overflow
-		warn("[CLL] hookfunction missing — silent/nospread/norecoil stay off the global namecall")
+	if ncInstalled then return end
+	if type(hookmetamethod) ~= "function" then
+		warn("[CLL] hookmetamethod missing")
 		return
 	end
-	local sample = FireRemote
-	if not sample then
-		pcall(function()
-			local r = ReplicatedStorage:FindFirstChild("Remotes")
-			sample = r and r:FindFirstChild("Fire")
-			if sample then FireRemote = sample end
-		end)
-	end
-	if not sample or typeof(sample.FireServer) ~= "function" then return end
-
-	local old
-	local busy = false
-
-old = hookfunction(sample.FireServer, function(self, ...)
-		if busy then
-			return old(self, ...)
+	local ncBusy = false
+	oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
+		local call = cleanNc or oldNamecall
+		if ncBusy then
+			return call(self, ...)
 		end
-		local sn = self and self.Name
-		local relevant = (self == FireRemote) or (self == SwingRemote) or (self == FxRemote)
-			or (sn == "Fire") or (sn == "Swing") or (sn == "Fx")
-		if not relevant then
-			return old(self, ...)
+		local method = getnamecallmethod()
+		-- ignore everything that is not remote traffic we care about
+		if method ~= "FireServer" and method ~= "Fire" then
+			return call(self, ...)
 		end
-		-- checkcaller: only skip OUR non-aim traffic. Never skip silent Fire rewrite
-		local fromUs = false
-		if type(checkcaller) == "function" then
-			local okc, mine = pcall(checkcaller)
-			fromUs = okc and mine == true
-		end
-		busy = true
-		local args = { ... }
-		if fromUs and not (ST.SilentAimEnabled and args[2] == "Fire") then
-			-- our own SUK/dump/etc that isn't a silent-aim Fire
-			-- still allow through hook body for Hit queue; only short-circuit pure side calls
-			if args[2] ~= "Fire" and args[2] ~= "Hit" then
-				busy = false
-				return old(self, ...)
+		-- FireServer: only Fire / Swing / Fx remotes
+		if method == "FireServer" then
+			local sn = self and self.Name
+			local relevant = (self == FireRemote) or (self == SwingRemote) or (self == FxRemote)
+				or (sn == "Fire") or (sn == "Swing") or (sn == "Fx")
+			if not relevant then
+				return call(self, ...)
 			end
 		end
+		if type(checkcaller) == "function" then
+			local okc, mine = pcall(checkcaller)
+			if okc and mine then
+				return call(self, ...)
+			end
+		end
+		ncBusy = true
+		local args = { ... }
 
+		-- Helper BindableEvent:Fire("Fx", ...)
+		if method == "Fire" then
+			if args[1] == "Fx" and shouldBlockFx(args[2]) then
+				ncBusy = false
+				return
+			end
+			-- NoSpread: pin Helper "Fire Bullet" pellets to one dir
+			if ST.NoSpreadEnabled and args[1] == "Fx" and tostring(args[2]) == "Fire Bullet" then
+				pcall(function()
+					local payload = args[4]
+					if typeof(payload) ~= "table" or typeof(payload.direction) ~= "Vector3" then return end
+					local locked = nil
+					if typeof(_G.CLL_NoSpreadDir) == "Vector3" and type(_G.CLL_NoSpreadUntil) == "number" and os.clock() <= _G.CLL_NoSpreadUntil then
+						locked = _G.CLL_NoSpreadDir
+					end
+					if ST.SilentAimEnabled and typeof(_G.CLL_AimPos) == "Vector3" and typeof(payload.origin) == "Vector3" then
+						local d = _G.CLL_AimPos - payload.origin
+						if d.Magnitude > 0.05 then locked = d.Unit end
+					end
+					if locked then
+						payload.direction = locked
+						payload.Direction = locked
+					elseif payload.direction.Magnitude > 1e-4 then
+						_G.CLL_NoSpreadDir = payload.direction.Unit
+						_G.CLL_NoSpreadUntil = os.clock() + 0.12
+						payload.direction = _G.CLL_NoSpreadDir
+						payload.Direction = _G.CLL_NoSpreadDir
+					end
+				end)
+			end
+			local r1, r2, r3, r4, r5, r6, r7, r8 = call(self, ...)
+			ncBusy = false
+			return r1, r2, r3, r4, r5, r6, r7, r8
+		end
+
+		-- FireServer path
 		if self == FxRemote and typeof(args[1]) == "string" and shouldBlockFx(args[1]) then
-			busy = false
+			ncBusy = false
 			return
 		end
 		if args[1] == "Fx" and shouldBlockFx(args[2]) then
-			busy = false
+			ncBusy = false
 			return
 		end
 
-		local isGunFire = (self == FireRemote or sn == "Fire" or _G.CLL_HasFirearm) and (
-				(args[2] == "Fire" and typeof(args[3]) == "table")
-				or (args[1] == "Fire" and typeof(args[2]) == "table")
-			)
-			if args[1] == "Fire" and typeof(args[2]) == "table" and args[2] ~= nil then
-				-- normalize to tool?, "Fire", payload shape for the rest of the body
-				-- keep original args; only use payload ref below
-			end
+		local isGunFire = (args[2] == "Fire" and typeof(args[3]) == "table")
+			and (self == FireRemote or (self and self.Name == "Fire") or _G.CLL_HasFirearm)
 		if isGunFire then
-			local payload = (typeof(args[3]) == "table" and args[3]) or (typeof(args[2]) == "table" and args[2]) or args[3]
-			local toolArg = (typeof(args[1]) == "Instance" and args[1]) or nil
-			local liveGun = _G.CLL_HasFirearm
-				or (typeof(toolArg) == "Instance" and isFirearm(toolArg))
-				or (silentAimLocalGun and silentAimLocalGun())
-			-- Silent aim FIRST and wins over nospread
-			if ST.SilentAimEnabled and typeof(_G.CLL_AimPos) == "Vector3" and liveGun then
+			local payload = args[3]
+			-- silent: rewrite direction
+			if ST.SilentAimEnabled and typeof(_G.CLL_AimPos) == "Vector3" and typeof(payload) == "table" then
 				local origin = payload.origin
 				if typeof(origin) ~= "Vector3" then origin = _G.CLL_Muzzle or _G.CLL_CamPos end
 				if typeof(origin) == "Vector3" then
@@ -5882,57 +5897,21 @@ old = hookfunction(sample.FireServer, function(self, ...)
 						payload.direction = unit
 						payload.Direction = unit
 						_G.CLL_NoSpreadDir = unit
-						_G.CLL_NoSpreadUntil = os.clock() + 0.2
+						_G.CLL_NoSpreadUntil = os.clock() + 0.15
 					end
 				end
 			end
-			-- NoSpread: shotguns only. Never override an active silent lock.
+			-- NoSpread: pin unit dir for pellet burst (all guns; shotgun Helper path above)
 			if ST.NoSpreadEnabled and typeof(payload.direction) == "Vector3" and payload.direction.Magnitude > 1e-4 then
-				local shotgun = (typeof(toolArg) == "Instance" and F.isShotgunTool(toolArg)) or F.nospreadShotgunNow()
-				if shotgun then
-					local origin = payload.origin
-					if typeof(origin) ~= "Vector3" then origin = _G.CLL_Muzzle end
-					local dir = nil
-					-- prefer silent aim point if locked
-					if ST.SilentAimEnabled and typeof(_G.CLL_AimPos) == "Vector3" and typeof(origin) == "Vector3" then
-						local d = _G.CLL_AimPos - origin
-						if d.Magnitude > 0.05 then dir = d.Unit end
-					end
-					if not dir and typeof(_G.CLL_NoSpreadDir) == "Vector3" and type(_G.CLL_NoSpreadUntil) == "number" and os.clock() <= _G.CLL_NoSpreadUntil then
-						dir = _G.CLL_NoSpreadDir
-					end
-					if not dir then
-						dir = _G.CLL_ShotgunCursorDir and _G.CLL_ShotgunCursorDir(origin)
-					end
-					if dir then
-						payload.direction = dir
-						payload.Direction = dir
-						_G.CLL_NoSpreadDir = dir
-						_G.CLL_NoSpreadUntil = os.clock() + 0.2
-					end
-				end
+				local unit = payload.direction.Unit
+				payload.direction = unit
+				payload.Direction = unit
+				_G.CLL_NoSpreadDir = unit
+				_G.CLL_NoSpreadUntil = os.clock() + 0.12
 			end
 			local origin = payload.origin
 			if typeof(origin) == "Vector3" then
 				_G.CLL_PendingLocalShotOrigin = origin
-			end
-			-- one click dumps the whole tube: extra shells go out via the raw FireServer
-			-- (not back through this hook, and not during FastCast recursion)
-			if ST.ShotgunDumpEnabled and typeof(args[1]) == "Instance" and F.isShotgunTool(args[1]) then
-				local now = os.clock()
-				if now >= (ST._dumpTubeAt or 0) then
-					local cur, maxA = ReadAmmo(args[1])
-					cur = math.floor(tonumber(cur) or 0)
-					maxA = math.clamp(math.floor(tonumber(maxA) or 8), 1, 12)
-					local extra = math.clamp(cur - 1, 0, maxA - 1)
-					if extra > 0 then
-						ST._dumpTubeAt = now + 0.2
-						ST._dumpTubeN = extra
-						ST._dumpTubeSelf = self
-						ST._dumpTubeTool = args[1]
-						ST._dumpTubePayload = payload
-					end
-				end
 			end
 		end
 
@@ -5957,7 +5936,7 @@ old = hookfunction(sample.FireServer, function(self, ...)
 			end
 		end
 
-		if self == SwingRemote or sn == "Swing" then
+		if self == SwingRemote or (self and self.Name == "Swing") then
 			local a1, a2, a3 = args[1], args[2], args[3]
 			local part
 			if a2 == "Hit" and typeof(a3) == "Instance" then part = a3
@@ -5971,85 +5950,22 @@ old = hookfunction(sample.FireServer, function(self, ...)
 			end
 		end
 
-		local r1, r2, r3, r4, r5, r6, r7, r8 = old(self, table.unpack(args))
-		local extraN = ST._dumpTubeN or 0
-		local dumpTool, dumpPayload, dumpSelf
-		if extraN > 0 and ST._dumpTubeSelf == self then
-			ST._dumpTubeN = 0
-			dumpTool = ST._dumpTubeTool
-			dumpPayload = ST._dumpTubePayload
-			dumpSelf = self
-			ST._dumpTubeTool = nil
-			ST._dumpTubePayload = nil
-		end
-		busy = false
-		if extraN > 0 and dumpSelf and typeof(dumpPayload) == "table" and typeof(dumpTool) == "Instance" then
-			local raw = old
-			task.defer(function()
-				-- keep NoSpread: all dumped shells use locked dir if any
-				if ST.NoSpreadEnabled and typeof(_G.CLL_NoSpreadDir) == "Vector3" then
-					dumpPayload.direction = _G.CLL_NoSpreadDir
-					dumpPayload.Direction = _G.CLL_NoSpreadDir
-				elseif typeof(dumpPayload.direction) == "Vector3" and dumpPayload.direction.Magnitude > 1e-4 then
-					local u = dumpPayload.direction.Unit
-					dumpPayload.direction = u
-					dumpPayload.Direction = u
-				end
-				local dir = dumpPayload.direction
-				local origin = dumpPayload.origin
-				local hitInst, hitPos, hitN
-				if typeof(dir) == "Vector3" and typeof(origin) == "Vector3" then
-					if ST.SilentAimEnabled and typeof(_G.CLL_AimPart) == "Instance" and _G.CLL_AimPart.Parent then
-						hitInst = _G.CLL_AimPart
-						hitPos = hitInst.Position
-						hitN = -dir
-					else
-						pcall(function()
-							local params = RaycastParams.new()
-							params.FilterType = Enum.RaycastFilterType.Exclude
-							params.FilterDescendantsInstances = { LocalPlayer.Character }
-							local ray = workspace:Raycast(origin, dir * 1000, params)
-							if ray then
-								hitInst, hitPos, hitN = ray.Instance, ray.Position, ray.Normal
-							end
-						end)
-					end
-				end
-				pcall(function()
-					dumpTool:SetAttribute("Cooldown", false)
-					dumpTool:SetAttribute("Debounce", false)
-					dumpTool:SetAttribute("CanFire", true)
-				end)
-				for _ = 1, extraN do
-					raw(dumpSelf, dumpTool, "Fire", dumpPayload)
-					if hitInst and hitPos and typeof(dir) == "Vector3" then
-						raw(dumpSelf, dumpTool, "Hit", {
-							hit = hitInst,
-							normal = hitN or -dir,
-							position = hitPos,
-							velocity = dir * 2000,
-							bullet_cframe = CFrame.lookAt(hitPos - dir * 0.15, hitPos),
-						})
-					end
-				end
-				pcall(function()
-					dumpTool:SetAttribute("ClientAmmo", 0)
-					dumpTool:SetAttribute("CurrentAmmo", 0)
-				end)
-			end)
-		end
+		local r1, r2, r3, r4, r5, r6, r7, r8 = call(self, table.unpack(args))
+		ncBusy = false
 		return r1, r2, r3, r4, r5, r6, r7, r8
 	end)
-	fsOld = old
+	ncInstalled = true
 	fsHooked = true
 end
 
 function F.uninstallNamecallHook()
-	if not fsHooked then return end
-	if fsOld and FireRemote and type(hookfunction) == "function" then
-		pcall(function() hookfunction(FireRemote.FireServer, fsOld) end)
+	if not ncInstalled then return end
+	local restore = cleanNc or oldNamecall
+	if restore then
+		pcall(function() hookmetamethod(game, "__namecall", restore) end)
 	end
-	fsOld = nil
+	oldNamecall = nil
+	ncInstalled = false
 	fsHooked = false
 end
 
@@ -6058,36 +5974,22 @@ function F.installIndexHook()
 	local VRS = _G.CLL_VRS or game:GetService("VRService")
 	oldIdx = hookmetamethod(game, "__index", function(self, key)
 		local call = cleanIdx or oldIdx
-		-- VR flag
 		if key == "VREnabled" and ST.VREnabled and self == VRS then
 			return true
 		end
-		-- FAST PATH: ignore everything except mouse aim keys (keeps FastCast light)
-		if key ~= "Hit" and key ~= "UnitRay" and key ~= "Target" then
-			return call(self, key)
-		end
-		if not ST.SilentAimEnabled or typeof(_G.CLL_AimPos) ~= "Vector3" then
-			return call(self, key)
-		end
 		local cachedMouse = type(_G.CLL_CachedMouse) == "function" and _G.CLL_CachedMouse() or _G.CLL_Mouse
-		if not cachedMouse or self ~= cachedMouse then
-			return call(self, key)
-		end
-		-- must actually hold a gun (not combat / empty hands)
-		if not (silentAimLocalGun and silentAimLocalGun()) then
+		if self ~= cachedMouse or not ST.SilentAimEnabled or not _G.CLL_HasFirearm or typeof(_G.CLL_AimPos) ~= "Vector3" then
 			return call(self, key)
 		end
 		if key == "Hit" then
 			return CFrame.new(_G.CLL_AimPos)
 		elseif key == "UnitRay" then
 			local origin = _G.CLL_CamPos
-			if typeof(origin) ~= "Vector3" then
-				origin = (workspace.CurrentCamera and workspace.CurrentCamera.CFrame.Position) or _G.CLL_AimPos
-			end
+			if typeof(origin) ~= "Vector3" then origin = _G.CLL_AimPos end
 			local dir = _G.CLL_AimPos - origin
 			if dir.Magnitude < 0.05 then dir = Vector3.new(0, 0, -1) else dir = dir.Unit end
 			return Ray.new(origin, dir * 5000)
-		elseif key == "Target" and typeof(_G.CLL_AimPart) == "Instance" and _G.CLL_AimPart.Parent then
+		elseif key == "Target" and typeof(_G.CLL_AimPart) == "Instance" then
 			return _G.CLL_AimPart
 		end
 		return call(self, key)
@@ -6245,7 +6147,7 @@ task.spawn(function()
 				local fp = tool and tool:FindFirstChild("Firepoint", true)
 				if fp then _G.CLL_Muzzle = fp.WorldPosition end
 			end)
-			task.wait(0.03)
+			task.wait(0.02)
 		end
 	end
 end)
@@ -6285,66 +6187,32 @@ function F.CLL_IsSeated()
 end
 _G.CLL_IsSeated = CLL_IsSeated
 
--- Vehicle: camera must not yaw with the car. We own look while seated (mouse only).
-local seatCamYaw, seatCamPitch, seatCamZoom
-local seatCamOn = false
-local seatMouse = Vector2.zero
-RunService:BindToRenderStep("CLL_SeatMouse", Enum.RenderPriority.Input.Value + 1, function()
-	if ST.isUnloaded then return end
-	if not F.CLL_IsSeated() or ST.VREnabled or ST.LocalInvisEnabled then
-		seatMouse = Vector2.zero
-		return
-	end
-	seatMouse = UIS:GetMouseDelta()
-end)
-RunService:BindToRenderStep("CLL_SeatCam", Enum.RenderPriority.Camera.Value + 20, function()
-	if ST.isUnloaded then return end
+-- Dump: VehicleCamera arms when CameraSubject is VehicleSeat (Custom/Follow).
+-- Force subject back to Humanoid while seated → ClassicCamera, no body-yaw follow.
+-- No Scriptable lock, no custom mouse cam.
+RunService:BindToRenderStep("CLL_FreeSeatCam", Enum.RenderPriority.Camera.Value + 5, function()
+	if ST.isUnloaded or ST.VREnabled or ST.LocalInvisEnabled then return end
+	if not F.CLL_IsSeated() then return end
 	local cam = workspace.CurrentCamera
 	local char = LocalPlayer.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	local seated = F.CLL_IsSeated() and not ST.VREnabled and not ST.LocalInvisEnabled
-	if not seated or not cam or not hum then
-		if seatCamOn then
-			seatCamOn = false
-			seatCamYaw, seatCamPitch = nil, nil
-			pcall(function()
-				cam.CameraType = Enum.CameraType.Custom
-				if hum then cam.CameraSubject = hum end
-			end)
-		end
-		return
+	if not (cam and hum) then return end
+	local sub = cam.CameraSubject
+	if sub and (sub:IsA("VehicleSeat") or sub:IsA("Seat")) then
+		pcall(function() cam.CameraSubject = hum end)
 	end
-	local root = char:FindFirstChild("HumanoidRootPart") or hum.SeatPart
-	if not root then return end
-	local focus = root.Position + Vector3.new(0, 1.7, 0)
-	if not seatCamOn then
-		seatCamOn = true
-		local lv = cam.CFrame.LookVector
-		seatCamYaw = math.atan2(-lv.X, -lv.Z)
-		seatCamPitch = math.asin(math.clamp(lv.Y, -0.99, 0.99))
-		seatCamZoom = math.clamp((cam.CFrame.Position - focus).Magnitude, 4, 28)
-	end
-	local d = seatMouse
-	seatCamYaw = seatCamYaw - d.X * 0.0038
-	seatCamPitch = math.clamp(seatCamPitch - d.Y * 0.0032, -1.05, 1.15)
-	local rot = CFrame.Angles(0, seatCamYaw, 0) * CFrame.Angles(seatCamPitch, 0, 0)
-	cam.CameraType = Enum.CameraType.Scriptable
-	cam.CFrame = CFrame.new(focus) * rot * CFrame.new(0, 0, seatCamZoom or 12)
-end)
-UIS.InputChanged:Connect(function(input)
-	if not seatCamOn then return end
-	if input.UserInputType == Enum.UserInputType.MouseWheel then
-		local z = input.Position.Z
-		seatCamZoom = math.clamp((seatCamZoom or 12) - z * 2.2, 3, 40)
+	-- Follow also triggers VehicleCamera path in CameraModule
+	if cam.CameraType == Enum.CameraType.Follow then
+		pcall(function() cam.CameraType = Enum.CameraType.Custom end)
 	end
 end)
 
--- vehicle / seat: do NOT fight CameraModule (cf stable) — no hood-lock, no forced CFrame
+-- vehicle cam: free. AntiShake skips when seated / Follow.
 RunService:BindToRenderStep("CLL_AntiShake", Enum.RenderPriority.Camera.Value + 10, function()
 	if ST.isUnloaded then return end
 	local cam = workspace.CurrentCamera
 	if not cam then return end
-	if F.CLL_IsSeated() then
+	if F.CLL_IsSeated() or cam.CameraType == Enum.CameraType.Follow then
 		return
 	end
 	local char = LocalPlayer.Character
@@ -6371,6 +6239,13 @@ RunService:BindToRenderStep("CLL_AntiShake", Enum.RenderPriority.Camera.Value + 
 				end
 			end)
 		end
+	elseif ST.CameraFOVLocked then
+		pcall(function()
+			local want = ST.CameraFOVValue or 70
+			if math.abs((cam.FieldOfView or 70) - want) > 0.25 then
+				cam.FieldOfView = want
+			end
+		end)
 	end
 	-- AntiFlash: throttle
 	if ST.AntiFlashEnabled then
@@ -6395,61 +6270,9 @@ end)
 
 
 
--- NARROW namecall: ONLY method=="Fire" (Helper BindableEvent). Never touches Raycast/FireServer.
--- Mirrors v12.51 path that made NoSpread + NoRecoil Fx block actually work.
-do
-	local okNc, errNc = pcall(function()
-		if type(hookmetamethod) ~= "function" then return end
-		local oldNc
-		oldNc = hookmetamethod(game, "__namecall", function(self, ...)
-			if rawget(_G, "CLL_FIRE_NC_BUSY") then
-				return oldNc(self, ...)
-			end
-			local method = getnamecallmethod()
-			if method ~= "Fire" then
-				return oldNc(self, ...)
-			end
-			rawset(_G, "CLL_FIRE_NC_BUSY", true)
-			local a1, a2, a3, a4 = ...
-			-- block shake / recoil Helper Fx
-			if (ST.AntiCamShakeEnabled or ST.NoRecoilEnabled) and a1 == "Fx" and shouldBlockFx(a2) then
-				rawset(_G, "CLL_FIRE_NC_BUSY", false)
-				return
-			end
-			-- NoSpread: pin Fire Bullet pellets (classic 12.51)
-			if ST.NoSpreadEnabled and a1 == "Fx" and tostring(a2) == "Fire Bullet" and F.nospreadShotgunNow() then
-				pcall(function()
-					local payload = a4
-					if typeof(payload) ~= "table" or typeof(payload.direction) ~= "Vector3" then return end
-					local origin = payload.origin
-					local dir = nil
-					if ST.SilentAimEnabled and typeof(_G.CLL_AimPos) == "Vector3" and typeof(origin) == "Vector3" then
-						local d = _G.CLL_AimPos - origin
-						if d.Magnitude > 0.05 then dir = d.Unit end
-					end
-					if not dir and typeof(_G.CLL_NoSpreadDir) == "Vector3" and type(_G.CLL_NoSpreadUntil) == "number" and os.clock() <= _G.CLL_NoSpreadUntil then
-						dir = _G.CLL_NoSpreadDir
-					end
-					if not dir then
-						dir = _G.CLL_ShotgunCursorDir and _G.CLL_ShotgunCursorDir(origin)
-					end
-					if dir then
-						payload.direction = dir
-						payload.Direction = dir
-					end
-				end)
-			end
-			local r1, r2, r3, r4, r5, r6, r7, r8 = oldNc(self, ...)
-			rawset(_G, "CLL_FIRE_NC_BUSY", false)
-			return r1, r2, r3, r4, r5, r6, r7, r8
-		end)
-	end)
-	if not okNc then
-		warn("[CLL] narrow Fire namecall failed", errNc)
-	end
-end
-
--- classic NoSpread + NoRecoil Fx on Helper BindableEvent:Fire (cf used namecall method "Fire")
+-- NoSpread + NoRecoil: HelperBE.Fire via hookfunction only (same body as cx).
+-- Global __namecall removed — it wraps Raycast and overflows FastCast even when
+-- method ~= "Fire". FireServer silent/nospread/norecoil still via installNamecallHook.
 task.spawn(function()
 	local function installHelperHook()
 		if rawget(_G, "CLL_HelperFireHooked") then return end
@@ -6500,11 +6323,11 @@ task.spawn(function()
 		end)
 		rawset(_G, "CLL_HelperFireHooked", true)
 	end
-	for _ = 1, 20 do
+	for _ = 1, 40 do
 		if rawget(_G, "CLL_HelperFireHooked") then break end
 		installHelperHook()
 		if rawget(_G, "CLL_HelperFireHooked") then break end
-		task.wait(0.5)
+		task.wait(0.25)
 	end
 end)
 
@@ -7175,7 +6998,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v13.00-cw", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v13.00-df", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(178, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -9129,7 +8952,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v13.00-cw"
+	vBuild.Text = "v13.00-df"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
@@ -9861,7 +9684,9 @@ function buildSettings()
 			if shared then wipe(shared) end
 		end)
 		pcall(function() RunService:UnbindFromRenderStep("CLL_VR") end)
-		pcall(function() RunService:UnbindFromRenderStep("CLL_AntiShake") end)
+		pcall(function() RunService:UnbindFromRenderStep("CLL_FreeSeatCam") end)
+		pcall(function() pcall(function() RunService:UnbindFromRenderStep("CLL_FreeSeatCam") end)
+			RunService:UnbindFromRenderStep("CLL_AntiShake") end)
 		pcall(function() RunService:UnbindFromRenderStep("CLL_SeatCam") end)
 		pcall(function() RunService:UnbindFromRenderStep("CLL_SeatMouse") end)
 		pcall(vrShutdown)
@@ -11092,8 +10917,8 @@ buildFeaturePage(pages.Effects, "EFFECTS", {
 		detailColor(d, 6, "Others color", function() return ST.ColorOthers or Color3.fromRGB(255, 220, 50) end, function(c) ST.ColorOthers = c end)
 		detailColor(d, 7, "Friends color", function() return ST.ColorFriends or Color3.fromRGB(85, 255, 127) end, function(c) ST.ColorFriends = c end)
 	end },
-	{ name = "Aim Visualizer", nameKey = "t_aimvis", descKey = "d_aimvis", initial = true, getState = function() return ST.TrueCrosshairEnabled end, onToggle = function(v) ST.TrueCrosshairEnabled = v; if aimDot then aimDot.Visible = v end; if aimRing then aimRing.Visible = v end end, buildDetail = nil },
-	{ name = "Damage Numbers", initial = true, getState = function() return ST.DamageNumbersEnabled end, onToggle = function(v)
+	{ name = "Aim Visualizer", nameKey = "t_aimvis", descKey = "d_aimvis", initial = false, getState = function() return ST.TrueCrosshairEnabled end, onToggle = function(v) ST.TrueCrosshairEnabled = v; if aimDot then aimDot.Visible = v end; if aimRing then aimRing.Visible = v end end, buildDetail = nil },
+	{ name = "Damage Numbers", initial = false, getState = function() return ST.DamageNumbersEnabled end, onToggle = function(v)
 		ST.DamageNumbersEnabled = v
 	end, buildDetail = function(d)
 		detailSlider(d, 1, "Scale", 0.5, 2.5, ST.DamageNumbersScale or 1, 0.05, function(v) ST.DamageNumbersScale = v end)
@@ -11104,7 +10929,7 @@ buildFeaturePage(pages.Effects, "EFFECTS", {
 		detailColor(d, 6, "Body Color", function() return ST.DamageNumbersColor end, function(c) ST.DamageNumbersColor = c end)
 		detailColor(d, 7, "Head/Big Color", function() return ST.DamageNumbersHeadColor end, function(c) ST.DamageNumbersHeadColor = c end)
 	end },
-	{ name = "Kill Highlight", nameKey = "t_killhl", descKey = "d_killhl", initial = true, getState = function() return ST.KillHighlightEnabled end, onToggle = function(v) ST.KillHighlightEnabled = v end, buildDetail = function(d)
+	{ name = "Kill Highlight", nameKey = "t_killhl", descKey = "d_killhl", initial = false, getState = function() return ST.KillHighlightEnabled end, onToggle = function(v) ST.KillHighlightEnabled = v end, buildDetail = function(d)
 		local o = 1
 		detailColor(d, o, "Color", function() return ST.KillHighlightColor end, function(c) ST.KillHighlightColor = c end); o += 1
 		detailSlider(d, o, "Master scale", 0.4, 1.8, ST.KillFxScale or 1, 0.05, function(v) ST.KillFxScale = v end); o += 1
@@ -12333,6 +12158,9 @@ RunService.RenderStepped:Connect(function()
 	if ST.isUnloaded then return end
 	if (ST.AntiCamShakeEnabled or ST.NoRecoilEnabled) and not (CLL_IsSeated and F.CLL_IsSeated()) then
 		local cam = workspace.CurrentCamera
+		if cam and cam.CameraType == Enum.CameraType.Follow then
+			-- vehicle Follow cam: do not zero offset or lock FOV
+		else
 		local char = LocalPlayer.Character
 		local hum = char and char:FindFirstChildOfClass("Humanoid")
 		if hum then
@@ -12353,6 +12181,7 @@ RunService.RenderStepped:Connect(function()
 					cam.FieldOfView = want
 				end
 			end)
+		end
 		end
 	end
 	if ST.AntiFlashEnabled then
