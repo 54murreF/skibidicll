@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v13.05-do (invis=protect; SUK restored)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v13.06-dq (SUK warn no overflow)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -773,7 +773,7 @@ local SessionStartTime = os.clock()
 ST.Language = ST.Language or "en"
 local LANG = {
 	ru = {
-		suk_warn = "⚡ Держи RPS 14–22.\nДолгий зажим на высоком RPS (30+) забивает FireServer и ломает стрельбу/скрипт.\nTargets/tick = 1.",
+		suk_warn = "RPS 14–22 — комфортный темп.\nTargets/tick = 1.",
 		lang = "Язык UI",
 		lang_val = "Русский",
 		profile_title = "П Р О Ф И Л Ь",
@@ -811,7 +811,7 @@ local LANG = {
 		t_wm = "Watermark",
 		-- descriptions: what it is + what it does
 		d_suk = "Автострельба по выбранным целям в голову.",
-		d_suk_rps = "Рекомендуется 14–22. Выше + долгий зажим → overflow.",
+		d_suk_rps = "Рекомендуется 14–22 RPS.",
 		d_suk_delay = "Пауза между выстрелами (почти не нужна при высоком RPS).",
 		d_suk_targets = "Сколько целей обрабатывать за один тик (сейчас фактически 1).",
 		t_suk_tp = "SUK TP к цели",
@@ -880,7 +880,7 @@ local LANG = {
 		hint_rmb = "ПКМ — настройки",
 	},
 	en = {
-		suk_warn = "⚡ Keep RPS 14–22.\nLong hold at high RPS (30+) floods FireServer and breaks shooting/script.\nTargets/tick = 1.",
+		suk_warn = "RPS 14–22 is a solid rate.\nTargets/tick = 1.",
 		lang = "UI Language",
 		lang_val = "English",
 		profile_title = "P R O F I L E",
@@ -918,7 +918,7 @@ local LANG = {
 		t_grid = "Menu Grid BG",
 		t_wm = "Watermark Main",
 		d_suk = "Auto-fires at selected targets' heads.",
-		d_suk_rps = "Recommended 14–22. Higher + long hold → overflow.",
+		d_suk_rps = "Recommended 14–22 RPS.",
 		d_suk_delay = "Gap between shots (barely matters at high RPS).",
 		d_suk_targets = "Targets handled per tick (effectively 1 now).",
 		d_heal = "Teleports to the heal zone while enabled.",
@@ -4376,11 +4376,20 @@ RunService:BindToRenderStep("CLL_VR", Enum.RenderPriority.Last.Value, function(d
 		pcall(vrReleaseForRagdoll, char)
 		pcall(releaseVRCamera)
 		if hum and hum.Health <= 0 then
-			-- death: force VR off; user must re-enable manually (no auto-on)
+			-- death: full teardown (spoof + cam) so respawn is not stuck in VR camera path
 			local wasOn = ST.VREnabled or VRWantEnabled
 			VRWantEnabled = false
 			ST.VREnabled = false
 			if VRToggleSetUI then pcall(VRToggleSetUI, false) end
+			pcall(function() if F.uninstallVRSpoof then F.uninstallVRSpoof() end end)
+			pcall(vrShutdown)
+			pcall(releaseVRCamera)
+			pcall(function()
+				UIS.MouseBehavior = Enum.MouseBehavior.Default
+				UIS.MouseIconEnabled = true
+				LocalPlayer.CameraMode = Enum.CameraMode.Classic
+				VR_Cam_Rotation = CFrame.Angles(0, 0, 0)
+			end)
 			pcall(function()
 				game:GetService("ContextActionService"):UnbindAction("CLL_VRCarry")
 			end)
@@ -4653,8 +4662,16 @@ LocalPlayer.CharacterAdded:Connect(function(c)
 			c:SetAttribute("CLL_SpawnT", tick())
 			c:SetAttribute("DID_VR", false)
 			c:SetAttribute("VR", false)
+			c:SetAttribute("VR_RIGHT_ARM_CFRAME", nil)
+			c:SetAttribute("VR_LEFT_ARM_CFRAME", nil)
+			c:SetAttribute("VR_HEAD_CFRAME", nil)
+			c:SetAttribute("VR_ROOTPART_CFRAME", nil)
 		end
 	end)
+	-- Always leave VR camera path on a fresh character (spoof may linger after death)
+	if not ST.VREnabled then
+		pcall(function() if F.uninstallVRSpoof then F.uninstallVRSpoof() end end)
+	end
 	pcall(function()
 		vrRestoreShoulders()
 		if c then
@@ -4665,7 +4682,30 @@ LocalPlayer.CharacterAdded:Connect(function(c)
 				end
 			end
 		end
-		releaseVRCamera()
+	end)
+	-- multi-frame camera unstick after respawn
+	task.spawn(function()
+		for i = 1, 10 do
+			if ST.isUnloaded then return end
+			-- if user already turned VR back on, stop fighting the cam
+			if ST.VREnabled then return end
+			pcall(releaseVRCamera)
+			pcall(function()
+				UIS.MouseBehavior = Enum.MouseBehavior.Default
+				UIS.MouseIconEnabled = true
+				LocalPlayer.CameraMode = Enum.CameraMode.Classic
+				local cam = workspace.CurrentCamera
+				local hum = c and c:FindFirstChildOfClass("Humanoid")
+				if cam then
+					cam.CameraType = Enum.CameraType.Custom
+					if hum and hum.Health > 0 then
+						cam.CameraSubject = hum
+						hum.CameraOffset = Vector3.zero
+					end
+				end
+			end)
+			task.wait(0.05)
+		end
 	end)
 	-- no auto re-enable VR after respawn (user toggles manually)
 end)
@@ -7248,7 +7288,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v13.03-dl", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v13.06-dq", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(178, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -9226,7 +9266,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v13.03-dl"
+	vBuild.Text = "v13.06-dq"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
