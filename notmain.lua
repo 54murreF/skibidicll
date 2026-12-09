@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v13.00-df (free seat cam: Humanoid subject)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v13.05-do (invis=protect; SUK restored)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -250,6 +250,8 @@ local ST = {
 	WatermarkMainVisible = false,
 	WatermarkBindsVisible = false,
 	WatermarkWorldVisible = false,
+	WatermarkGradientEnabled = true,
+	WatermarkGradRot = 0,
 	isUnloaded = false,
 	SilentAimEnabled = false,
 	MenuMusicEnabled = false,
@@ -269,9 +271,12 @@ local ST = {
 	SkyAutoSuk = false, -- SKY is PTP, not SUK
 	SkyFireDelay = 0.08,
 	LocalInvisEnabled = false,
-	LocalInvisOrbitRadius = 95,
-	LocalInvisOrbitSpeed = 1.6,
-	LocalInvisVoidDist = 2800,
+	-- SFK Protect-style (extensian): park far + wide fast orbit
+	LocalInvisParkRight = 350,
+	LocalInvisParkUp = 400,
+	LocalInvisOrbitRadius = 180,
+	LocalInvisOrbitSpeed = 28,
+	LocalInvisVoidDist = 2800, -- legacy key kept for config compat (unused)
 	LocalInvisWalkSpeed = 16,
 	LocalInvisSprintSpeed = 25,
 	DropkickBoostEnabled = false,
@@ -2165,8 +2170,17 @@ function F.sukGetToolFast()
 	end
 	local tool = GetSpas()
 	if tool and tool.Parent ~= LocalPlayer.Character then
-		local h = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+		local char = LocalPlayer.Character
+		local h = char and char:FindFirstChildOfClass("Humanoid")
 		if h then pcall(function() h:EquipTool(tool) end) end
+		-- EquipTool can be swallowed while another tool is being unequipped
+		if char and tool.Parent ~= char then
+			pcall(function() tool.Parent = char end)
+		end
+		pcall(function()
+			tool:SetAttribute("Cooldown", false)
+			tool:SetAttribute("ClientCooldownUntil", 0)
+		end)
 		tool = GetSpas()
 	end
 	if tool and tool.Parent == LocalPlayer.Character then
@@ -2657,6 +2671,130 @@ function FireNormalGun(tool)
     end)
     HelperFire("Gun Base", "Shot", tool)
 end
+
+
+
+-- ==================== DUMP TUBE (shotguns only) ====================
+-- One trigger → fire ALL remaining shells by sending the arguments directly
+-- (same idea as SUK): no Tool:Activate(), so the tool's internal Debounce
+-- never applies. Each shell still sends the real Fire packet and starts a real
+-- local pellet cast, so the game itself emits the genuine Hit packet.
+-- NO auto-reload: the tube ends empty and you reload manually.
+function F.dumpFireOne(tool)
+	if not tool or not tool.Parent then return false end
+	local char = LocalPlayer.Character
+	if not char or tool.Parent ~= char then return false end
+	local fp = tool:FindFirstChild("Firepoint", true)
+	if not fp then
+		local base = tool:FindFirstChild("Base")
+		fp = base and base:FindFirstChild("Firepoint")
+	end
+	if not fp then return false end
+	local origin = fp.WorldPosition
+	local dir = nil
+	local part = ST.SilentAimEnabled and (_G.CLL_AimPart or (GetClosestAimPartInFOV and GetClosestAimPartInFOV()))
+	if part and part.Parent then
+		dir = part.Position - origin
+	else
+		pcall(function()
+			local mouse = LocalPlayer:GetMouse()
+			if mouse then dir = mouse.Hit.Position - origin end
+		end)
+	end
+	if typeof(dir) ~= "Vector3" or dir.Magnitude < 0.05 then
+		dir = workspace.CurrentCamera.CFrame.LookVector
+	else
+		dir = dir.Unit
+	end
+	local bullet = BulletModel
+	if not bullet then
+		pcall(function()
+			local models = ReplicatedStorage:FindFirstChild("Models")
+			local bullets = models and models:FindFirstChild("Bullets")
+			bullet = bullets and bullets:FindFirstChild("Default")
+			BulletModel = bullet
+		end)
+	end
+	local payload = { velocity = 2000, bullet = bullet, origin = origin, direction = dir }
+	_G.CLL_DumpSent = (_G.CLL_DumpSent or 0) + 1
+	-- 1) server-side shot (ammo / replication)
+	if FireRemote then pcall(function() FireRemote:FireServer(tool, "Fire", payload) end) end
+	-- 2) real local cast → genuine Hit packet (aimed by the BulletHandler hook)
+	pcall(function() HelperFire("Fx", "Fire Bullet", tool, payload) end)
+	-- 3) keep the client chamber in step with what we just sent
+	pcall(function()
+		local ca = tool:GetAttribute("ClientAmmo")
+		if typeof(ca) == "number" then tool:SetAttribute("ClientAmmo", math.max(0, ca - 1)) end
+	end)
+	return true
+end
+
+function F.runShotgunDump()
+	if ST._dumpBusy then _G.CLL_DumpLast = "busy"; return false end
+	if not ST.ShotgunDumpEnabled or ST.isUnloaded then _G.CLL_DumpLast = "toggle off"; return false end
+	if ST.isMultiSuk then _G.CLL_DumpLast = "SUK on"; return false end -- SUK owns fire loop
+	local char = LocalPlayer.Character
+	local tool = char and char:FindFirstChildOfClass("Tool")
+	if not tool or not F.isShotgunTool(tool) then _G.CLL_DumpLast = "no shotgun"; return false end
+	if tool.Parent ~= char then _G.CLL_DumpLast = "not equipped"; return false end
+	if IsReloading and IsReloading() then _G.CLL_DumpLast = "reloading"; return false end
+	local ammo = select(1, ReadAmmo(tool))
+	ammo = math.floor(tonumber(ammo) or 0)
+	if ammo <= 0 then _G.CLL_DumpLast = "empty"; return false end
+	-- safety cap (Spas tube is small; never infinite)
+	local n = math.clamp(ammo, 1, 12)
+	ST._dumpBusy = true
+	task.spawn(function()
+		local reason = "done"
+		-- pcall + unconditional reset: an error here used to leave _dumpBusy
+		-- stuck forever, which is exactly "dump does not work anymore"
+		pcall(function()
+			for i = 1, n do
+				if ST.isUnloaded then reason = "unloaded"; break end
+				if not ST.ShotgunDumpEnabled then reason = "toggle off"; break end
+				if not tool or not tool.Parent then reason = "tool gone"; break end
+				if not F.isShotgunTool(tool) then reason = "not shotgun"; break end
+				if (tonumber(select(1, ReadAmmo(tool))) or 0) <= 0 then reason = "empty"; break end
+				if not F.dumpFireOne(tool) then reason = "fire failed"; break end
+				task.wait(0.06)
+			end
+		end)
+		ST._dumpBusy = false
+		_G.CLL_DumpLast = reason
+	end)
+	return true
+end
+
+-- LMB / tool activate → dump once (shotgun + toggle only)
+pcall(function()
+	table.insert(Connections, UIS.InputBegan:Connect(function(input, gp)
+		if gp or ST.isUnloaded or not ST.ShotgunDumpEnabled then return end
+		if input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+		if ST._dumpBusy then return end
+		pcall(F.runShotgunDump)
+	end))
+end)
+pcall(function()
+	local function hookTool(tool)
+		if not tool or not tool:IsA("Tool") then return end
+		if not F.isShotgunTool(tool) then return end
+		tool.Activated:Connect(function()
+			if ST.isUnloaded or not ST.ShotgunDumpEnabled or ST._dumpBusy then return end
+			pcall(F.runShotgunDump)
+		end)
+	end
+	local function onChar(char)
+		if not char then return end
+		for _, ch in ipairs(char:GetChildren()) do
+			if ch:IsA("Tool") then hookTool(ch) end
+		end
+		char.ChildAdded:Connect(function(ch)
+			if ch:IsA("Tool") then hookTool(ch) end
+		end)
+	end
+	if LocalPlayer.Character then onChar(LocalPlayer.Character) end
+	LocalPlayer.CharacterAdded:Connect(onChar)
+end)
 
 
 --// SKY fully removed in v13.00; overflow/shake fix in v13.00
@@ -3512,7 +3650,7 @@ end
 
 
 function releaseVRCamera()
-	-- restore stock camera after PC-VR (no VRService spoof — still clear our state)
+	-- restore stock camera after PC-VR
 	pcall(function()
 		UIS.MouseIconEnabled = true
 		UIS.MouseBehavior = Enum.MouseBehavior.Default
@@ -3523,7 +3661,12 @@ function releaseVRCamera()
 	local cam = workspace.CurrentCamera
 	if not cam then return end
 	pcall(function()
-		cam.CameraType = Enum.CameraType.Custom
+		-- leave Scriptable lock from free-look RMB
+		if cam.CameraType == Enum.CameraType.Scriptable then
+			cam.CameraType = Enum.CameraType.Custom
+		else
+			cam.CameraType = Enum.CameraType.Custom
+		end
 	end)
 	local live = LocalPlayer.Character
 	local liveHum = live and live:FindFirstChildOfClass("Humanoid")
@@ -3531,6 +3674,9 @@ function releaseVRCamera()
 		pcall(function()
 			cam.CameraSubject = liveHum
 			liveHum.CameraOffset = Vector3.zero
+			-- nudge subject so CameraModule rebinds
+			cam.CameraSubject = nil
+			cam.CameraSubject = liveHum
 		end)
 	end
 	pcall(function()
@@ -3538,16 +3684,18 @@ function releaseVRCamera()
 			cam.FieldOfView = 70
 		end
 	end)
-	pcall(function() VR_Cam_Rotation = CFrame.new() end)
-	-- force camera module to leave any VR controller path
+	pcall(function() VR_Cam_Rotation = CFrame.Angles(0, 0, 0) end)
 	task.defer(function()
 		pcall(function()
 			local cam2 = workspace.CurrentCamera
 			if cam2 then
 				cam2.CameraType = Enum.CameraType.Custom
 				local h = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
-				if h then cam2.CameraSubject = h end
+				if h and h.Health > 0 then
+					cam2.CameraSubject = h
+				end
 			end
+			UIS.MouseBehavior = Enum.MouseBehavior.Default
 		end)
 	end)
 end
@@ -3907,6 +4055,7 @@ do
 	task.spawn(function()
 		while not ST.isUnloaded do
 			task.wait(0.5)
+			pcall(function() if F.refreshVRSpoof then F.refreshVRSpoof() end end)
 			if ST.VREnabled then
 				pcall(function()
 					local char = LocalPlayer.Character
@@ -3919,6 +4068,108 @@ do
 			end
 		end
 	end)
+end
+
+
+--// ==================== VR SPOOF (VREnabled) ====================
+-- Same approach as the versions that ran for hours: at most ONE __index layer,
+-- installed once and never removed. Re-installing on every VR toggle stacked
+-- layers, and each layer added a frame to every property access -> overflow.
+-- Preferred first: per-property methods that need no hook at all.
+do
+	local VRS = game:GetService("VRService")
+	local origMt, spoofMode = nil, nil
+	local safeTried = false
+
+	local function readsVR()
+		local ok, v = pcall(function() return VRS.VREnabled end)
+		return ok and v == true
+	end
+
+	local function tryProperty()
+		if type(sethiddenproperty) == "function" then
+			pcall(sethiddenproperty, VRS, "VREnabled", true)
+			if readsVR() then return "sethiddenproperty" end
+		end
+		if type(setproperty) == "function" then
+			pcall(setproperty, VRS, "VREnabled", true)
+			if readsVR() then return "setproperty" end
+		end
+		-- Real: setscriptable opens the property for one normal assignment
+		if type(setscriptable) == "function" then
+			local prev = nil
+			pcall(function() prev = setscriptable(VRS, "VREnabled", true) end)
+			pcall(function() VRS.VREnabled = true end)
+			if readsVR() then return "setscriptable" end
+			if prev ~= nil then pcall(function() setscriptable(VRS, "VREnabled", prev) end) end
+		end
+		return nil
+	end
+
+	local function tryInstanceMeta()
+		local okmt, mt = pcall(getrawmetatable, VRS)
+		if not okmt or type(mt) ~= "table" or type(mt.__index) ~= "function" then return nil end
+		local base = mt.__index
+		local proxy = {}
+		for k, v in pairs(mt) do proxy[k] = v end
+		proxy.__index = function(self, key)
+			if key == "VREnabled" then return true end
+			return base(self, key)
+		end
+		local setters = {}
+		-- Real documents setrawmetatable; debug.setmetatable is the usual Luau name
+		if type(setrawmetatable) == "function" then table.insert(setters, setrawmetatable) end
+		if type(debug) == "table" and type(debug.setmetatable) == "function" then table.insert(setters, debug.setmetatable) end
+		if type(setmetatable) == "function" then table.insert(setters, setmetatable) end
+		for _, setmt in ipairs(setters) do
+			if pcall(setmt, VRS, proxy) then
+				local ok2, v = pcall(function() return VRS.VREnabled end)
+				local ok3, dev = pcall(function() return VRS.VRDeviceName end)
+				if ok2 and v == true and ok3 and dev ~= nil then
+					origMt = mt
+					return "metatable"
+				end
+				pcall(setmt, VRS, mt)
+			end
+		end
+		return nil
+	end
+
+	function F.installVRSpoof()
+		if not safeTried then
+			safeTried = true
+			local m = tryProperty()
+			if not m then m = tryInstanceMeta() end
+			if m then
+				spoofMode = m
+				_G.CLL_VRSpoofMode = m
+				return
+			end
+		end
+	end
+
+	function F.uninstallVRSpoof()
+		if spoofMode == "sethiddenproperty" and type(sethiddenproperty) == "function" then
+			pcall(sethiddenproperty, VRS, "VREnabled", false)
+		elseif spoofMode == "setscriptable" and type(setscriptable) == "function" then
+			pcall(function() setscriptable(VRS, "VREnabled", true) end)
+			pcall(function() VRS.VREnabled = false end)
+			pcall(function() setscriptable(VRS, "VREnabled", false) end)
+		elseif spoofMode == "metatable" and origMt then
+			if type(setrawmetatable) == "function" then
+				pcall(setrawmetatable, VRS, origMt)
+			elseif type(debug) == "table" and type(debug.setmetatable) == "function" then
+				pcall(debug.setmetatable, VRS, origMt)
+			end
+		end
+		origMt, spoofMode = nil, nil
+	end
+
+	function F.refreshVRSpoof()
+		if ST.VREnabled then
+			pcall(F.installVRSpoof)
+		end
+	end
 end
 
 
@@ -3936,6 +4187,7 @@ function setVREnabled(on, fromUser)
 		return
 	end
 	ST.VREnabled = on; pcall(function() if CLL_RefreshMetaHooks then CLL_RefreshMetaHooks() end end)
+	pcall(function() if F.refreshVRSpoof then F.refreshVRSpoof() end end)
 	
 	if VRToggleSetUI then pcall(VRToggleSetUI, on) end
 	if on then
@@ -3968,12 +4220,13 @@ function setVREnabled(on, fromUser)
 			end)
 		end
 	else
-		-- no auto RMB/LMB (was freezing UI thread). User: hold RMB while toggling off to restore cam.
+		-- CRITICAL: drop VR spoof first — if VRService.VREnabled stays true,
+		-- CameraModule keeps the VR look path and cam freezes in one direction.
+		pcall(function() if F.uninstallVRSpoof then F.uninstallVRSpoof() end end)
 		pcall(F.vrHideHeadAccessories, LocalPlayer.Character, false)
 		pcall(vrShutdown)
 		vrDidInit = false
 		pcall(releaseVRCamera)
-		-- server must see non-VR character for normal Grabmove(nil)
 		pcall(function()
 			local char = LocalPlayer.Character
 			if not char then return end
@@ -3991,7 +4244,28 @@ function setVREnabled(on, fromUser)
 				end
 			end
 		end)
-		
+		-- multi-frame camera unstick (Scriptable + subject + mouse)
+		task.spawn(function()
+			for i = 1, 8 do
+				pcall(releaseVRCamera)
+				pcall(function()
+					UIS.MouseBehavior = Enum.MouseBehavior.Default
+					UIS.MouseIconEnabled = true
+					LocalPlayer.CameraMode = Enum.CameraMode.Classic
+					local cam = workspace.CurrentCamera
+					local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+					if cam then
+						cam.CameraType = Enum.CameraType.Custom
+						if hum and hum.Health > 0 then
+							cam.CameraSubject = hum
+							hum.CameraOffset = Vector3.zero
+						end
+					end
+					VR_Cam_Rotation = CFrame.Angles(0, 0, 0)
+				end)
+				task.wait(0.05)
+			end
+		end)
 	end
 end
 
@@ -4042,49 +4316,10 @@ UIS.InputBegan:Connect(function(input, _)
 		end)
 	end
 	if not SwingRemote then return end
-	local vRoot = victim:FindFirstChild("HumanoidRootPart") or victim:FindFirstChild("Head")
-	local vHead = victim:FindFirstChild("Head") or vRoot
-	if vHead then
-		pcall(function()
-			if vRoot then
-				root.CFrame = CFrame.new(vRoot.Position + Vector3.new(0, 1.2, 0), vRoot.Position)
-				root.AssemblyLinearVelocity = Vector3.zero
-			end
-			local hp = vHead.Position
-			local right = CFrame.new(hp + Vector3.new(0.5, 0.05, 0.1))
-			local left = CFrame.new(hp + Vector3.new(-0.5, 0.05, 0.1))
-			char:SetAttribute("DID_VR", true)
-			char:SetAttribute("VR", true)
-			char:SetAttribute("VR_RIGHT_ARM_CFRAME", right)
-			char:SetAttribute("VR_LEFT_ARM_CFRAME", left)
-			local ra, la = char:FindFirstChild("Right Arm"), char:FindFirstChild("Left Arm")
-			if ra and ra:IsA("BasePart") then ra.Anchored = true; ra.CFrame = right end
-			if la and la:IsA("BasePart") then la.Anchored = true; la.CFrame = left end
-		end)
-		local arm = isQ and "RIGHT_ARM" or "LEFT_ARM"
-		local function grabFire(a, b, c)
-			pcall(function()
-				if c ~= nil then
-					SwingRemote:FireServer(a, b, c)
-				elseif b ~= nil then
-					SwingRemote:FireServer(a, b)
-				else
-					SwingRemote:FireServer(a)
-				end
-			end)
-		end
-		grabFire("Grabmove", arm, victim)
-		pcall(function()
-			local pg = LocalPlayer:FindFirstChild("PlayerGui")
-			local h = pg and pg:FindFirstChild("Helper")
-			if h and h.Fire then
-				h:Fire("Grab", victim)
-				h:Fire("Grabmove", arm, victim)
-			end
-		end)
-		pcall(function() HelperFire("Grab", victim) end)
-		pcall(function() HelperFire("Grabmove", arm, victim) end)
-	end
+	-- old working protocol: BOTH arms with the target, no teleport, no arm
+	-- anchoring (does the same as v12.x/new_cll(13).lua grab)
+	pcall(function() SwingRemote:FireServer("Grabmove", "RIGHT_ARM", victim) end)
+	pcall(function() SwingRemote:FireServer("Grabmove", "LEFT_ARM", victim) end)
 end)
 
 local VRSwingSide = 1
@@ -5734,24 +5969,15 @@ end
 -- wallbang target: closest living head along look / silent aim, ignore walls
 
 
--- ========== remote hooks (NOT global __namecall) ==========
--- FastCast.SimulateCast (ActiveCast:198 <-> :610) is a deep recursion of Raycast.
--- A global __namecall adds one C frame on every Raycast → "C stack overflow".
--- hookfunction(RemoteEvent.FireServer) only sees Fire/Swing/Fx, not casts.
-local cleanNc, cleanIdx
-local oldNamecall, oldIdx
-local ncInstalled, idxInstalled = false, false
-
-pcall(function()
-	local mt = getrawmetatable(game)
-	if mt and type(clonefunction) == "function" then
-		cleanNc = clonefunction(mt.__namecall)
-		cleanIdx = clonefunction(mt.__index)
-	end
-end)
+-- ========== FireServer hookfunction only (NOT global __namecall / __index) ==========
+-- FastCast.SimulateCast recurses Raycast (ActiveCast:198 <-> :610).
+-- hookmetamethod(game, "__namecall"/"__index") adds a C frame on every Raycast
+-- and every property read, which overflows that recursion. Early return does not
+-- remove the frame. Silent rewrites the Fire packet here instead of Mouse.Hit.
+local fsHooked = false
+local fsOld = nil
 
 function F.needNamecallHook()
-	-- AntiFlash / AntiCamShake: RenderStepped only. Namecall only for aim/spread/recoil-fx/hitsound.
 	return ST.SilentAimEnabled or ST.NoSpreadEnabled
 		or ST.NoRecoilEnabled
 		or ST.HitSoundEnabled
@@ -5759,9 +5985,8 @@ function F.needNamecallHook()
 end
 
 function F.needIndexHook()
-	-- Silent spoofs Mouse.Hit / UnitRay / Target. That is __index, not Raycast.
-	-- Global __namecall is what overflowed FastCast. Do not install it for aim.
-	return ST.VREnabled or ST.SilentAimEnabled
+	-- never. Global __index is the same C-frame tax as __namecall inside SimulateCast.
+	return false
 end
 
 function F.isShotgunTool(tool)
@@ -5797,117 +6022,79 @@ function F.nospreadShotgunNow()
 	return tool and F.isShotgunTool(tool) or false
 end
 
-local fsHooked = false -- legacy flag, unused (namecall uses ncInstalled)
-local fsOld = nil
-
--- CF-style: real __namecall. hookfunction(FireServer) does NOT see :FireServer() on most executors,
--- so silent / nospread / norecoil never ran. Filter method early so Raycast only pays one cheap pass-through.
 function F.installNamecallHook()
-	if ncInstalled then return end
-	if type(hookmetamethod) ~= "function" then
-		warn("[CLL] hookmetamethod missing")
+	if fsHooked then return end
+	if type(hookfunction) ~= "function" then
+		warn("[CLL] hookfunction missing — global __namecall stays off (FastCast C stack)")
 		return
 	end
-	local ncBusy = false
-	oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
-		local call = cleanNc or oldNamecall
-		if ncBusy then
-			return call(self, ...)
+	local sample = FireRemote
+	if not sample then
+		pcall(function()
+			local r = ReplicatedStorage:FindFirstChild("Remotes")
+			sample = r and r:FindFirstChild("Fire")
+			if sample then FireRemote = sample end
+		end)
+	end
+	if not sample or typeof(sample.FireServer) ~= "function" then return end
+
+	local old
+	local busy = false
+	old = hookfunction(sample.FireServer, function(self, ...)
+		if busy then
+			return old(self, ...)
 		end
-		local method = getnamecallmethod()
-		-- ignore everything that is not remote traffic we care about
-		if method ~= "FireServer" and method ~= "Fire" then
-			return call(self, ...)
-		end
-		-- FireServer: only Fire / Swing / Fx remotes
-		if method == "FireServer" then
-			local sn = self and self.Name
-			local relevant = (self == FireRemote) or (self == SwingRemote) or (self == FxRemote)
-				or (sn == "Fire") or (sn == "Swing") or (sn == "Fx")
-			if not relevant then
-				return call(self, ...)
-			end
+		local sn = self and self.Name
+		local relevant = (self == FireRemote) or (self == SwingRemote) or (self == FxRemote)
+			or (sn == "Fire") or (sn == "Swing") or (sn == "Fx")
+		if not relevant then
+			return old(self, ...)
 		end
 		if type(checkcaller) == "function" then
 			local okc, mine = pcall(checkcaller)
 			if okc and mine then
-				return call(self, ...)
+				return old(self, ...)
 			end
 		end
-		ncBusy = true
+		busy = true
 		local args = { ... }
 
-		-- Helper BindableEvent:Fire("Fx", ...)
-		if method == "Fire" then
-			if args[1] == "Fx" and shouldBlockFx(args[2]) then
-				ncBusy = false
-				return
-			end
-			-- NoSpread: pin Helper "Fire Bullet" pellets to one dir
-			if ST.NoSpreadEnabled and args[1] == "Fx" and tostring(args[2]) == "Fire Bullet" then
-				pcall(function()
-					local payload = args[4]
-					if typeof(payload) ~= "table" or typeof(payload.direction) ~= "Vector3" then return end
-					local locked = nil
-					if typeof(_G.CLL_NoSpreadDir) == "Vector3" and type(_G.CLL_NoSpreadUntil) == "number" and os.clock() <= _G.CLL_NoSpreadUntil then
-						locked = _G.CLL_NoSpreadDir
-					end
-					if ST.SilentAimEnabled and typeof(_G.CLL_AimPos) == "Vector3" and typeof(payload.origin) == "Vector3" then
-						local d = _G.CLL_AimPos - payload.origin
-						if d.Magnitude > 0.05 then locked = d.Unit end
-					end
-					if locked then
-						payload.direction = locked
-						payload.Direction = locked
-					elseif payload.direction.Magnitude > 1e-4 then
-						_G.CLL_NoSpreadDir = payload.direction.Unit
-						_G.CLL_NoSpreadUntil = os.clock() + 0.12
-						payload.direction = _G.CLL_NoSpreadDir
-						payload.Direction = _G.CLL_NoSpreadDir
-					end
-				end)
-			end
-			local r1, r2, r3, r4, r5, r6, r7, r8 = call(self, ...)
-			ncBusy = false
-			return r1, r2, r3, r4, r5, r6, r7, r8
-		end
-
-		-- FireServer path
 		if self == FxRemote and typeof(args[1]) == "string" and shouldBlockFx(args[1]) then
-			ncBusy = false
+			busy = false
 			return
 		end
 		if args[1] == "Fx" and shouldBlockFx(args[2]) then
-			ncBusy = false
+			busy = false
 			return
 		end
 
 		local isGunFire = (args[2] == "Fire" and typeof(args[3]) == "table")
-			and (self == FireRemote or (self and self.Name == "Fire") or _G.CLL_HasFirearm)
+			and (self == FireRemote or sn == "Fire" or _G.CLL_HasFirearm)
 		if isGunFire then
 			local payload = args[3]
-			-- silent: rewrite direction
 			if ST.SilentAimEnabled and typeof(_G.CLL_AimPos) == "Vector3" and typeof(payload) == "table" then
 				local origin = payload.origin
 				if typeof(origin) ~= "Vector3" then origin = _G.CLL_Muzzle or _G.CLL_CamPos end
+				payload.position = _G.CLL_AimPos
+				payload.Position = _G.CLL_AimPos
 				if typeof(origin) == "Vector3" then
 					local d = _G.CLL_AimPos - origin
 					if d.Magnitude > 0.01 then
 						local unit = d.Unit
 						payload.direction = unit
 						payload.Direction = unit
+						payload.origin = origin
 						_G.CLL_NoSpreadDir = unit
-						_G.CLL_NoSpreadUntil = os.clock() + 0.15
+						_G.CLL_NoSpreadUntil = os.clock() + 0.05
 					end
 				end
 			end
-			-- NoSpread: pin unit dir for pellet burst (all guns; shotgun Helper path above)
 			if ST.NoSpreadEnabled and typeof(payload.direction) == "Vector3" and payload.direction.Magnitude > 1e-4 then
 				local unit = payload.direction.Unit
 				payload.direction = unit
 				payload.Direction = unit
 				_G.CLL_NoSpreadDir = unit
-				_G.CLL_NoSpreadUntil = os.clock() + 0.12
+				_G.CLL_NoSpreadUntil = os.clock() + 0.03
 			end
 			local origin = payload.origin
 			if typeof(origin) == "Vector3" then
@@ -5916,17 +6103,9 @@ function F.installNamecallHook()
 		end
 
 		if args[2] == "Hit" then
-			if ST.SilentAimEnabled and _G.CLL_HasFirearm and typeof(_G.CLL_AimPart) == "Instance" then
-				local hitArg = args[3]
-				local part = _G.CLL_AimPart
-				if typeof(hitArg) == "table" and part.Parent then
-					hitArg.hit = part
-					hitArg.position = part.Position
-					hitArg.Position = part.Position
-				elseif typeof(hitArg) == "Instance" then
-					args[3] = part
-				end
-			end
+			-- Do NOT rewrite the hit part here. The server compares the reported
+			-- hit with the real bullet path; a fake head over a wall hit is
+			-- rejected. The local cast itself is aimed in the BulletHandler hook.
 			local q = _G.CLL_HitQueue
 			if type(q) ~= "table" then q = {}; _G.CLL_HitQueue = q end
 			q[#q + 1] = args[3]
@@ -5936,7 +6115,7 @@ function F.installNamecallHook()
 			end
 		end
 
-		if self == SwingRemote or (self and self.Name == "Swing") then
+		if self == SwingRemote or sn == "Swing" then
 			local a1, a2, a3 = args[1], args[2], args[3]
 			local part
 			if a2 == "Hit" and typeof(a3) == "Instance" then part = a3
@@ -5950,61 +6129,28 @@ function F.installNamecallHook()
 			end
 		end
 
-		local r1, r2, r3, r4, r5, r6, r7, r8 = call(self, table.unpack(args))
-		ncBusy = false
+		local r1, r2, r3, r4, r5, r6, r7, r8 = old(self, table.unpack(args))
+		busy = false
 		return r1, r2, r3, r4, r5, r6, r7, r8
 	end)
-	ncInstalled = true
+	fsOld = old
 	fsHooked = true
 end
 
 function F.uninstallNamecallHook()
-	if not ncInstalled then return end
-	local restore = cleanNc or oldNamecall
-	if restore then
-		pcall(function() hookmetamethod(game, "__namecall", restore) end)
+	if not fsHooked then return end
+	if fsOld and FireRemote and type(hookfunction) == "function" then
+		pcall(function() hookfunction(FireRemote.FireServer, fsOld) end)
 	end
-	oldNamecall = nil
-	ncInstalled = false
+	fsOld = nil
 	fsHooked = false
 end
 
 function F.installIndexHook()
-	if idxInstalled then return end
-	local VRS = _G.CLL_VRS or game:GetService("VRService")
-	oldIdx = hookmetamethod(game, "__index", function(self, key)
-		local call = cleanIdx or oldIdx
-		if key == "VREnabled" and ST.VREnabled and self == VRS then
-			return true
-		end
-		local cachedMouse = type(_G.CLL_CachedMouse) == "function" and _G.CLL_CachedMouse() or _G.CLL_Mouse
-		if self ~= cachedMouse or not ST.SilentAimEnabled or not _G.CLL_HasFirearm or typeof(_G.CLL_AimPos) ~= "Vector3" then
-			return call(self, key)
-		end
-		if key == "Hit" then
-			return CFrame.new(_G.CLL_AimPos)
-		elseif key == "UnitRay" then
-			local origin = _G.CLL_CamPos
-			if typeof(origin) ~= "Vector3" then origin = _G.CLL_AimPos end
-			local dir = _G.CLL_AimPos - origin
-			if dir.Magnitude < 0.05 then dir = Vector3.new(0, 0, -1) else dir = dir.Unit end
-			return Ray.new(origin, dir * 5000)
-		elseif key == "Target" and typeof(_G.CLL_AimPart) == "Instance" then
-			return _G.CLL_AimPart
-		end
-		return call(self, key)
-	end)
-	idxInstalled = true
+	-- intentionally empty: no global __index
 end
 
 function F.uninstallIndexHook()
-	if not idxInstalled then return end
-	local restore = cleanIdx or oldIdx
-	if restore then
-		pcall(function() hookmetamethod(game, "__index", restore) end)
-	end
-	oldIdx = nil
-	idxInstalled = false
 end
 
 function CLL_RefreshMetaHooks()
@@ -6013,15 +6159,176 @@ function CLL_RefreshMetaHooks()
 	else
 		pcall(F.uninstallNamecallHook)
 	end
-	if F.needIndexHook() then
-		pcall(F.installIndexHook)
-	else
-		pcall(F.uninstallIndexHook)
-	end
 end
 _G.CLL_RefreshMetaHooks = CLL_RefreshMetaHooks
 -- start with NO hooks (all relevant ST flags default false)
 pcall(CLL_RefreshMetaHooks)
+
+-- ========== LOCAL CAST REWRITE (BulletHandler.bullet) ==========
+-- Exactly one Lua call per pellet, BEFORE FastCast starts. Nothing is added to
+-- the Raycast / SimulateCast recursion, so the C stack is untouched.
+-- This is what makes silent/no-spread real: the game's own cast goes to the
+-- aim point, so its own "Hit" packet is a genuine hit (damage), not a fake one.
+do
+	local okmod, modem = pcall(function()
+		local modules = ReplicatedStorage:FindFirstChild("Modules")
+		local bh = modules and modules:FindFirstChild("BulletHandler")
+		return bh and require(bh) or nil
+	end)
+	if okmod and modem and type(modem.bullet) == "function" and type(hookfunction) == "function" then
+		local oldBullet
+		pcall(function()
+		oldBullet = hookfunction(modem.bullet, function(self, data)
+			if ST.isUnloaded then return oldBullet(self, data) end
+			local savedOrigin = nil
+			-- pcall: our logic must never be able to stop the shot itself
+			pcall(function()
+			if self and self.Gun ~= nil and typeof(data) == "table"
+				and typeof(data.origin) == "Vector3" and typeof(data.direction) == "Vector3" then
+				local origin = data.origin
+				local dir = data.direction
+				if dir.Magnitude > 1e-4 then
+					local want = nil
+					if ST.SilentAimEnabled and typeof(_G.CLL_AimPos) == "Vector3" then
+						-- same effect the v13.00 __index spoof had on Mouse.Hit,
+						-- but applied once per pellet instead of per property read.
+						-- FastCast accelerates the bullet down (workspace gravity),
+						-- so aim the drop above the chosen part or a long shot
+						-- lands on the neck/torso instead of the head.
+						want = _G.CLL_AimPos
+						local speed = tonumber(data.velocity) or 2000
+						local t = (want - origin).Magnitude / math.max(speed, 1)
+						-- lead the target: without it the shot goes where the
+						-- player WAS and misses anyone who is moving
+						local part = _G.CLL_AimPart
+						if typeof(part) == "Instance" and part.Parent then
+							local pv = part.AssemblyLinearVelocity
+							if typeof(pv) == "Vector3" and pv.Magnitude > 0.5 then
+								local lead = pv * t
+								if lead.Magnitude > 6 then lead = lead.Unit * 6 end
+								want = want + lead
+							end
+						end
+						-- FastCast accelerates the bullet down (workspace gravity)
+						want = want + Vector3.new(0, 0.5 * workspace.Gravity * t * t, 0)
+					elseif ST.NoSpreadEnabled then
+						-- Every pellet of the volley is cast in the same frame, so
+						-- deriving each one from the CURSOR (not from pellet #1,
+						-- which is a random cone direction) makes the whole volley
+						-- land on the crosshair point. Drop is compensated.
+						pcall(function()
+							local m = LocalPlayer:GetMouse()
+							local hp = m and m.Hit and m.Hit.Position
+							if typeof(hp) ~= "Vector3" then return end
+							local speed = tonumber(data.velocity) or 2000
+							local t = (hp - origin).Magnitude / math.max(speed, 1)
+							want = hp + Vector3.new(0, 0.5 * workspace.Gravity * t * t, 0)
+						end)
+					end
+					if want then
+						local d = want - origin
+						if d.Magnitude > 0.05 then dir = d.Unit end
+					end
+					if ST.NoSpreadEnabled then
+						_G.CLL_NoSpreadDir = dir
+						_G.CLL_NoSpreadUntil = os.clock() + 0.03
+					end
+				end
+				if ST.SilentAimEnabled and ST.SilentAimWallbang
+					and typeof(_G.CLL_AimPos) == "Vector3"
+					and typeof(_G.CLL_AimPart) == "Instance" and _G.CLL_AimPart.Parent then
+					-- wallbang: start the real cast just in front of the target,
+					-- so the wall between muzzle and target is never raycast.
+					local aim = _G.CLL_AimPos
+					local dd = aim - origin
+					if dd.Magnitude > 1 then
+						-- only when something really blocks the muzzle line.
+						-- In the open the bullet keeps its normal visible flight
+						-- instead of "teleporting" to the head.
+						local blocked = false
+						pcall(function()
+							local rp = RaycastParams.new()
+							rp.FilterType = Enum.RaycastFilterType.Exclude
+							rp.FilterDescendantsInstances = { LocalPlayer.Character, workspace.Cache, _G.CLL_AimPart.Parent }
+							rp.IgnoreWater = true
+							blocked = workspace:Raycast(origin, dd, rp) ~= nil
+						end)
+						if blocked then
+							-- restore after the cast: the gun modules reuse the same
+							-- table for the Fire packet right after this call
+							savedOrigin = origin
+							data.origin = aim - dd.Unit * 0.8
+						end
+					end
+				end
+				data.direction = dir
+				data.Direction = dir
+				if self.Behaviour and (ST.SilentAimEnabled or ST.NoSpreadEnabled) then
+					pcall(function() self.Behaviour.SpreadAngle = Vector2.zero end)
+				end
+			end
+			end)
+			_G.CLL_CastCount = (_G.CLL_CastCount or 0) + 1
+			local ret = oldBullet(self, data)
+			if savedOrigin ~= nil then data.origin = savedOrigin end
+			return ret
+		end)
+		end)
+		rawset(_G, "CLL_BulletHookInstalled", oldBullet ~= nil)
+	end
+end
+
+-- ========== FX DISPATCH FILTER (no global BindableEvent hook) ==========
+-- v13.00 hooked __namecall/__index. v13.01 hooked BindableEvent.Fire, which is
+-- one shared C method for every BindableEvent in the game. This wraps the
+-- Helper.Event dispatcher callbacks instead (plain Lua closures): one extra
+-- frame per Fx event, never inside Raycast/SimulateCast.
+do
+	local hooked = {}
+	local installed = false
+	local function hookOne(fn)
+		if type(fn) ~= "function" or hooked[fn] then return false end
+		hooked[fn] = true
+		local old
+		local ok = pcall(function()
+			old = hookfunction(fn, function(...)
+				local a1, a2 = ...
+				if not ST.isUnloaded and (ST.AntiCamShakeEnabled or ST.NoRecoilEnabled)
+					and a1 == "Fx" and shouldBlockFx(a2) then
+					return
+				end
+				return old(...)
+			end)
+		end)
+		if not ok then hooked[fn] = nil end
+		return ok
+	end
+	F.installFxFilter = function()
+		if installed then return true end
+		if type(getconnections) ~= "function" or type(hookfunction) ~= "function" then return false end
+		local ps = LocalPlayer:FindFirstChild("PlayerScripts")
+		local Helper = ps and ps:FindFirstChild("Helper")
+		if not Helper then return false end
+		local ok, conns = pcall(getconnections, Helper.Event)
+		if not ok or type(conns) ~= "table" then return false end
+		-- Argument-based filter: safe on every Helper dispatcher, so no need to
+		-- guess which connection is the Fx one.
+		local any, cnt = false, 0
+		for _, c in ipairs(conns) do
+			local fn = c and (c.Function or c["function"])
+			if hookOne(fn) then any = true; cnt += 1 end
+		end
+		_G.CLL_FxFilterHooked = cnt
+		installed = true
+		return true
+	end
+	task.spawn(function()
+		for _ = 1, 20 do
+			if ST.isUnloaded or F.installFxFilter() then break end
+			task.wait(0.5)
+		end
+	end)
+end
 
 -- camera / muzzle caches OUTSIDE hooks (for __index UnitRay + silent rewrite)
 task.spawn(function()
@@ -6132,7 +6439,7 @@ task.spawn(function()
 				_G.CLL_AimAt = os.clock()
 			else
 				-- keep last lock ~0.12s so shots mid-strafe still land
-				if type(_G.CLL_AimAt) == "number" and (os.clock() - _G.CLL_AimAt) < 0.12 and typeof(_G.CLL_AimPos) == "Vector3" then
+				if type(_G.CLL_AimAt) == "number" and (os.clock() - _G.CLL_AimAt) < 0.22 and typeof(_G.CLL_AimPos) == "Vector3" then
 					-- retain
 				else
 					_G.CLL_AimPart = nil
@@ -6270,72 +6577,15 @@ end)
 
 
 
--- NoSpread + NoRecoil: HelperBE.Fire via hookfunction only (same body as cx).
--- Global __namecall removed — it wraps Raycast and overflows FastCast even when
--- method ~= "Fire". FireServer silent/nospread/norecoil still via installNamecallHook.
-task.spawn(function()
-	local function installHelperHook()
-		if rawget(_G, "CLL_HelperFireHooked") then return end
-		pcall(function()
-			if not HelperBE then
-				local ps = LocalPlayer:FindFirstChild("PlayerScripts")
-				HelperBE = ps and ps:FindFirstChild("Helper")
-			end
-		end)
-		if not HelperBE or typeof(HelperBE.Fire) ~= "function" then return end
-		if type(hookfunction) ~= "function" then return end
-		local oldHF
-		local hBusy = false
-		oldHF = hookfunction(HelperBE.Fire, function(self, ...)
-			if hBusy then return oldHF(self, ...) end
-			local a1, a2, a3, a4 = ...
-			-- block camera shake / recoil fx locally (NoRecoil / AntiCamShake)
-			if (ST.AntiCamShakeEnabled or ST.NoRecoilEnabled) and a1 == "Fx" and shouldBlockFx(a2) then
-				return
-			end
-			-- pin shotgun pellets to first direction this burst
-			if ST.NoSpreadEnabled and a1 == "Fx" and tostring(a2) == "Fire Bullet" and F.nospreadShotgunNow() then
-				pcall(function()
-					local payload = a4
-					if typeof(payload) ~= "table" or typeof(payload.direction) ~= "Vector3" then return end
-					local origin = payload.origin
-					local dir = nil
-					if ST.SilentAimEnabled and typeof(_G.CLL_AimPos) == "Vector3" and typeof(origin) == "Vector3" then
-						local d = _G.CLL_AimPos - origin
-						if d.Magnitude > 0.05 then dir = d.Unit end
-					end
-					if not dir and typeof(_G.CLL_NoSpreadDir) == "Vector3" and type(_G.CLL_NoSpreadUntil) == "number" and os.clock() <= _G.CLL_NoSpreadUntil then
-						dir = _G.CLL_NoSpreadDir
-					end
-					if not dir then
-						dir = _G.CLL_ShotgunCursorDir and _G.CLL_ShotgunCursorDir(origin)
-					end
-					if dir then
-						payload.direction = dir
-						payload.Direction = dir
-					end
-				end)
-			end
-			hBusy = true
-			local r1, r2, r3, r4, r5, r6, r7, r8 = oldHF(self, ...)
-			hBusy = false
-			return r1, r2, r3, r4, r5, r6, r7, r8
-		end)
-		rawset(_G, "CLL_HelperFireHooked", true)
-	end
-	for _ = 1, 40 do
-		if rawget(_G, "CLL_HelperFireHooked") then break end
-		installHelperHook()
-		if rawget(_G, "CLL_HelperFireHooked") then break end
-		task.wait(0.25)
-	end
-end)
+-- NoSpread / NoRecoil / AntiCamShake are now served by:
+--   * BulletHandler.bullet hook  -> pellet direction (real local cast)
+--   * Fx dispatch filter        -> Camera Shake / Shake Alt / Fov / Shove
+-- No BindableEvent.Fire hook: it is one shared C method for every BindableEvent
+-- in the game, and that is exactly the kind of global wrapper that turns the
+-- FastCast Raycast recursion into a C stack overflow.
 
 -- custom kill/hit/gun sounds removed
 
-
--- Spoof VR State
-local oldIndex = nil
 
 --// ==================== UI FRAMEWORK ====================
 local ThemeDark = {
@@ -6998,7 +7248,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v13.00-df", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v13.03-dl", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(178, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -7792,7 +8042,7 @@ function openFeatureDrawer(feat)
 end
 
 local FEAT_STATE = {
-	["Local Invis"] = function() return ST.LocalInvisEnabled == true end,
+	["Invis"] = function() return ST.LocalInvisEnabled == true end,
 	["Walk Speed"] = function() return ST.WalkSpeedEnabled end,
 	["Jump Power"] = function() return ST.JumpPowerEnabled end,
 	["Fly"] = function() return ST.FlyEnabled end,
@@ -7819,7 +8069,7 @@ local FEAT_STATE = {
 	["Hitbox Expander"] = function() return Hitbox_Config.Enabled end,
 	["No Recoil"] = function() return ST.NoRecoilEnabled end,
 	["No Spread (Spas/Remington)"] = function() return ST.NoSpreadEnabled end,
-	["Local Invis"] = function() return ST.LocalInvisEnabled end,
+	["Invis"] = function() return ST.LocalInvisEnabled end,
 	["Custom Kill Sound"] = function() return ST.CustomKillSoundEnabled end,
 	["Hit Sound"] = function() return ST.HitSoundEnabled end,
 	["Custom Gun Sounds"] = function() return ST.CustomGunSoundsEnabled end,
@@ -8041,7 +8291,7 @@ task.spawn(function()
 	end
 end)
 
--- ==================== LOCAL INVIS (void orbit + physics ghost) ====================
+-- ==================== LOCAL INVIS (SFK Protect orbit + physics ghost) ====================
 local LI = {
 	on = false,
 	groundCF = nil,
@@ -8057,6 +8307,11 @@ local LI = {
 -- Shots stay on the real tool (void body). Clone origin made FastCast draw from the ghost
 -- and the server dropped the hit because origin was not the character.
 function LI_GetShotOrigin(fallback)
+	-- While protect-invis is on, real HRP is in the sky orbit.
+	-- Shots must come from saved ground stand or the server rejects / misses.
+	if ST.LocalInvisEnabled and LI.groundCF then
+		return LI.groundCF.Position + Vector3.new(0, 1.4, 0)
+	end
 	return fallback
 end
 function LI_GetShotLook()
@@ -8227,7 +8482,7 @@ function SetLocalInvis(on)
 		end)
 		LI.groundCF = nil
 		LI.on = false
-		if CLL_Notify then CLL_Notify("Local Invis", "OFF") end
+		if CLL_Notify then CLL_Notify("Invis", "OFF") end
 		return
 	end
 
@@ -8235,7 +8490,7 @@ function SetLocalInvis(on)
 	local char, hum, root = getCharacterParts()
 	if not char or not root or not hum then
 		ST.LocalInvisEnabled = false
-		if CLL_Notify then CLL_Notify("Local Invis", "No character") end
+		if CLL_Notify then CLL_Notify("Invis", "No character") end
 		return
 	end
 
@@ -8253,18 +8508,25 @@ function SetLocalInvis(on)
 	local ghost = F.LI_MakeGhostClone(char, LI.groundCF)
 	F.LI_SetLocalHidden(char, true)
 
-	local dist = math.clamp(tonumber(ST.LocalInvisVoidDist) or 2800, 400, 8000)
-	local voidCenter = Vector3.new(
-		root.Position.X + (math.random(0, 1) == 0 and -1 or 1) * dist,
-		math.clamp(root.Position.Y + dist * 0.45, 500, 7000),
-		root.Position.Z + (math.random(0, 1) == 0 and -1 or 1) * dist
-	)
-	LI.voidCenter = voidCenter
+	-- SFK Protect anchor: far right + far up from where you stood
+	local parkR = math.clamp(tonumber(ST.LocalInvisParkRight) or 350, 50, 2000)
+	local parkU = math.clamp(tonumber(ST.LocalInvisParkUp) or 400, 50, 2000)
+	local base = root.Position
+	LI.voidCenter = base + Vector3.new(parkR, parkU, 0) -- reuses field as orbit anchor
+	LI.angle = 0
 
+	local rad0 = math.clamp(tonumber(ST.LocalInvisOrbitRadius) or 180, 20, 800)
+	local a0 = 0
+	local pos0 = Vector3.new(
+		LI.voidCenter.X + math.cos(a0) * rad0,
+		LI.voidCenter.Y,
+		LI.voidCenter.Z + math.sin(a0) * rad0
+	)
 	for _ = 1, 3 do
 		pcall(function()
 			root.AssemblyLinearVelocity = Vector3.zero
-			root.CFrame = CFrame.new(voidCenter)
+			root.AssemblyAngularVelocity = Vector3.zero
+			root.CFrame = CFrame.new(pos0, pos0 + Vector3.new(0, 0, -1))
 		end)
 		task.wait(0.03)
 		root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
@@ -8292,22 +8554,24 @@ function SetLocalInvis(on)
 	LI.conn = RunService.Heartbeat:Connect(function(dt)
 		if not ST.LocalInvisEnabled or ST.isUnloaded then return end
 
-		-- real void orbit
+		-- real body: SFK Protect orbit (wide + fast; aim/SFK lag on the moving ghost)
 		local ch = LocalPlayer.Character
 		local r = ch and ch:FindFirstChild("HumanoidRootPart")
 		local center = LI.voidCenter
-		local rad = math.clamp(tonumber(ST.LocalInvisOrbitRadius) or 95, 10, 400)
-		-- slow by default: enemies stay unhittable at low speed; high speed breaks YOUR shots
-		local ospd = math.clamp(tonumber(ST.LocalInvisOrbitSpeed) or 1.6, 0.15, 8)
+		local rad = math.clamp(tonumber(ST.LocalInvisOrbitRadius) or 180, 20, 800)
+		local ospd = math.clamp(tonumber(ST.LocalInvisOrbitSpeed) or 28, 1, 60)
 		if r and center then
 			LI.angle = LI.angle + dt * ospd
-			local pos = center + Vector3.new(
-				math.cos(LI.angle) * rad,
-				math.sin(LI.angle * 0.35) * math.min(6, rad * 0.04),
-				math.sin(LI.angle) * rad
-			)
+			local a = LI.angle
+			local x = center.X + math.cos(a) * rad
+			local z = center.Z + math.sin(a) * rad
+			local y = center.Y
+			local pos = Vector3.new(x, y, z)
+			-- face along tangent (looks like movement, not spin-in-place)
+			local tx, tz = -math.sin(a), math.cos(a)
+			local look = pos + Vector3.new(tx, 0, tz)
 			pcall(function()
-				r.CFrame = CFrame.new(pos)
+				r.CFrame = CFrame.new(pos, look)
 				r.AssemblyLinearVelocity = Vector3.zero
 				r.AssemblyAngularVelocity = Vector3.zero
 			end)
@@ -8366,7 +8630,7 @@ function SetLocalInvis(on)
 		end)
 	end)
 
-	if CLL_Notify then CLL_Notify("Local Invis", "ON") end
+	if CLL_Notify then CLL_Notify("Invis", "ON") end
 end
 
 
@@ -8541,7 +8805,14 @@ pages.Combat, "ATTACK", {
 		{ name = "Dump Tube", initial = false, getState = function() return ST.ShotgunDumpEnabled end, onToggle = function(v)
 			ST.ShotgunDumpEnabled = v and true or false
 			pcall(function() if CLL_RefreshMetaHooks then CLL_RefreshMetaHooks() end end)
-		end, buildDetail = nil },
+		end, buildDetail = function(d)
+			local hint = new("TextLabel", {
+				Text = "Shotguns only (Spas/Remington). One click dumps ALL remaining shells, then you reload manually. No auto-reload.",
+				Font = Enum.Font.Gotham, TextSize = 11, TextColor3 = Theme.Dim,
+				TextWrapped = true, BackgroundTransparency = 1,
+				Size = UDim2.new(1, -16, 0, 40), LayoutOrder = 20, Parent = d,
+			})
+		end },
 		{ name = "Dropkick Boost", initial = false, getState = function() return ST.DropkickBoostEnabled end, onToggle = function(v)
 			ST.DropkickBoostEnabled = v and true or false
 		end, buildDetail = function(d)
@@ -8554,19 +8825,20 @@ pages.Combat, "ATTACK", {
 				Size = UDim2.new(1, -16, 0, 36), LayoutOrder = 20, Parent = d,
 			})
 		end },
-		{ name = "Local Invis", initial = false, getState = function() return ST.LocalInvisEnabled end, onToggle = function(v)
+		{ name = "Invis", initial = false, getState = function() return ST.LocalInvisEnabled end, onToggle = function(v)
 			SetLocalInvis(v)
 		end, buildDetail = function(d)
-			detailSlider(d, 1, "Orbit radius", 10, 300, ST.LocalInvisOrbitRadius or 95, 5, function(v) ST.LocalInvisOrbitRadius = v end)
-			detailSlider(d, 2, "Orbit speed", 0.2, 8, ST.LocalInvisOrbitSpeed or 1.6, 0.1, function(v) ST.LocalInvisOrbitSpeed = v end)
-			detailSlider(d, 3, "Void distance", 400, 6000, ST.LocalInvisVoidDist or 2800, 100, function(v) ST.LocalInvisVoidDist = v end)
-			detailSlider(d, 4, "Walk speed", 8, 30, ST.LocalInvisWalkSpeed or 16, 1, function(v) ST.LocalInvisWalkSpeed = v end)
-			detailSlider(d, 5, "Sprint speed", 16, 40, ST.LocalInvisSprintSpeed or 25, 1, function(v) ST.LocalInvisSprintSpeed = v end)
+			detailSlider(d, 1, "Park right", 50, 1200, ST.LocalInvisParkRight or 350, 10, function(v) ST.LocalInvisParkRight = v end)
+			detailSlider(d, 2, "Park up", 50, 1200, ST.LocalInvisParkUp or 400, 10, function(v) ST.LocalInvisParkUp = v end)
+			detailSlider(d, 3, "Orbit radius", 20, 500, ST.LocalInvisOrbitRadius or 180, 5, function(v) ST.LocalInvisOrbitRadius = v end)
+			detailSlider(d, 4, "Orbit speed", 2, 50, ST.LocalInvisOrbitSpeed or 28, 1, function(v) ST.LocalInvisOrbitSpeed = v end)
+			detailSlider(d, 5, "Walk speed", 8, 30, ST.LocalInvisWalkSpeed or 16, 1, function(v) ST.LocalInvisWalkSpeed = v end)
+			detailSlider(d, 6, "Sprint speed", 16, 40, ST.LocalInvisSprintSpeed or 25, 1, function(v) ST.LocalInvisSprintSpeed = v end)
 			local hint = new("TextLabel", {
-				Text = "Real body slow-orbits in the void (no freeze). Fast orbit breaks your own shots.",
+				Text = "SFK Protect style: body parks far up/right and orbits fast so enemy SFK/aim lags. Local ghost walks on the ground; your shots use ground origin.",
 				Font = Enum.Font.Gotham, TextSize = 11, TextColor3 = Theme.Dim,
 				TextWrapped = true, BackgroundTransparency = 1,
-				Size = UDim2.new(1, -16, 0, 36), LayoutOrder = 20, Parent = d,
+				Size = UDim2.new(1, -16, 0, 48), LayoutOrder = 20, Parent = d,
 			})
 		end },
 	})
@@ -8694,10 +8966,12 @@ function buildKeybinds()
 		{ "ESP", "ESP" }, { "Hitbox", "Hitbox" }, { "Fly", "Fly" }, { "Walk Speed", "WalkSpeed" }, { "Jump Power", "JumpPower" },
 		{ "Heal", "Heal" }, { "Silent Aim", "SilentAim" }, { "China Hat", "ChinaHat" }, { "Wings", "Wings" }, { "Anti-Lag", "AntiLag" }, { "Spin", "Spin" },
         { "Teleport Heal", "TeleportHeal" }, { "Teleport Cursor", "TeleportCursor" }, { "Reload Spas", "ReloadSpas" },
-		{ "???", "MenuMusic" }, { "Local Invis", "LocalInvis" },
+		{ "???", "MenuMusic" }, { "Invis", "LocalInvis" },
 	}
+	_G.CLL_BindTitles = _G.CLL_BindTitles or {}
 	for i, item in ipairs(bindRows) do
 		local title, keyName = item[1], item[2]
+		_G.CLL_BindTitles[keyName] = title
 		local row = new("Frame", { Size = UDim2.new(1, 0, 0, 34), BackgroundColor3 = Theme.Row, BackgroundTransparency = 0.25, LayoutOrder = i, Parent = list }, { corner(6) })
 		label({ Text = title, Font = Enum.Font.Gotham, TextSize = 14, Size = UDim2.new(1, -120, 1, 0), Position = UDim2.fromOffset(12, 0), Parent = row })
 		local cur = Keys[keyName]
@@ -8952,7 +9226,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v13.00-df"
+	vBuild.Text = "v13.03-dl"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
@@ -9481,7 +9755,8 @@ function buildSettings()
 	y += 56
 	toggle(leftScroll, y, L("t_wm"), function(v) ST.WatermarkMainVisible = v; if watermarkMain then watermarkMain.Visible = v end end, false, function() return ST.WatermarkMainVisible == true end, L("d_wm")); y += 48
 	toggle(leftScroll, y, L("t_wm_binds"), function(v) ST.WatermarkBindsVisible = v; if watermarkBinds then watermarkBinds.Visible = v end end, false, function() return ST.WatermarkBindsVisible == true end, L("d_wm_binds")); y += 48
-	toggle(leftScroll, y, L("t_wm_world"), function(v) ST.WatermarkWorldVisible = v; if watermarkWorld then watermarkWorld.Visible = v end end, false, function() return ST.WatermarkWorldVisible == true end, L("d_wm_world")); y += 54
+	toggle(leftScroll, y, L("t_wm_world"), function(v) ST.WatermarkWorldVisible = v; if watermarkWorld then watermarkWorld.Visible = v end end, false, function() return ST.WatermarkWorldVisible == true end, L("d_wm_world")); y += 48
+	toggle(leftScroll, y, "Watermark Gradient", function(v) ST.WatermarkGradientEnabled = v end, true, function() return ST.WatermarkGradientEnabled ~= false end, "Animated gradient on the watermark outline."); y += 54
 	
 	local animLbl = label({ Text = "UI Animation: " .. tostring(AnimName), TextSize = 13, Size = UDim2.new(1, -40, 0, 20), Position = UDim2.fromOffset(PAD, y), Parent = leftScroll }); y += 25
 	local animBtn = new("TextButton", { Text = "Cycle preset", Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Theme.Text, Size = UDim2.fromOffset(120, 28), Position = UDim2.fromOffset(PAD, y), BackgroundColor3 = Theme.Row, AutoButtonColor = false, Parent = leftScroll }, { corner(8), stroke() }); y += 48
@@ -9531,7 +9806,7 @@ function buildSettings()
 	-- easter egg at very bottom (below UnHook)
 	local eggY = y
 	local volHost = new("Frame", {
-		Size = UDim2.new(1, 0, 0, 58),
+		Size = UDim2.new(1, 0, 0, 94),
 		Position = UDim2.fromOffset(0, eggY + 48),
 		BackgroundTransparency = 1,
 		Visible = ST.MenuMusicEnabled == true,
@@ -9542,14 +9817,27 @@ function buildSettings()
 		volHost.Visible = v == true
 		if updateMenuMusic then pcall(updateMenuMusic) end
 		-- expand canvas when volume row appears
-		local extra = v and 60 or 0
+		local extra = v and 96 or 0
 		leftScroll.CanvasSize = UDim2.fromOffset(0, math.max(eggY + 48 + extra + 40, 900))
 	end, false, function() return ST.MenuMusicEnabled == true end, "")
 	slider(volHost, 4, "Volume", 0, 1, ST.MenuMusicVolume or 0.35, 0.05, function(v)
 		ST.MenuMusicVolume = v
 		if updateMenuMusic then pcall(updateMenuMusic) end
 	end, function() return ST.MenuMusicVolume or 0.35 end)
-	y = eggY + 48 + (ST.MenuMusicEnabled and 60 or 0)
+	local musicBox = new("TextBox", {
+		PlaceholderText = "track URL or rbxassetid id",
+		PlaceholderColor3 = Theme.Dim,
+		Text = tostring(ST.MenuMusicId or ""),
+		Font = Enum.Font.Gotham, TextSize = 12, TextColor3 = Theme.Text,
+		Size = UDim2.new(1, -40, 0, 28), Position = UDim2.fromOffset(20, 40),
+		BackgroundColor3 = Theme.Row, BorderSizePixel = 0, ClearTextOnFocus = false,
+		Parent = volHost,
+	}, { corner(6), stroke() })
+	musicBox.FocusLost:Connect(function()
+		ST.MenuMusicId = musicBox.Text
+		if updateMenuMusic then pcall(updateMenuMusic) end
+	end)
+	y = eggY + 48 + (ST.MenuMusicEnabled and 96 or 0)
 	leftScroll.CanvasSize = UDim2.fromOffset(0, math.max(y + 40, 1600))
 	unhookBtn.MouseButton1Click:Connect(function()
 		if ST._unloading then return end
@@ -9958,6 +10246,9 @@ pcall(function() if watermarkMain then watermarkMain:Destroy() end end)
 		if type(s) ~= "string" or s == "" or s == "Unknown" then return Enum.KeyCode.Unknown end
 		local ok, v = pcall(function() return Enum.KeyCode[s] end)
 		if ok and v then return v end
+		-- mouse buttons are saved as UserInputType names
+		local ok2, v2 = pcall(function() return Enum.UserInputType[s] end)
+		if ok2 and v2 then return v2 end
 		return Enum.KeyCode.Unknown
 	end
 
@@ -11406,9 +11697,30 @@ function styleWatermarkPill(wm)
 		st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 		st.Parent = wm
 	end
-	st.Color = Theme.Accent
-	st.Thickness = 1
-	st.Transparency = 0.4
+	-- geometry from the shared UI stroke helper (stroke()): thickness 1, Border.
+	-- Colour stays the menu accent: the default Theme.Stroke is nearly black
+	-- and made the whole watermark outline look black.
+	st.Color = Color3.new(1, 1, 1)
+	st.Thickness = 1.35
+	st.Transparency = 0.15
+	st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	-- gradient inside the stroke (animated in F.CLL_InitWatermarks)
+	local gr = st:FindFirstChildOfClass("UIGradient")
+	if not gr then
+		gr = Instance.new("UIGradient")
+		gr.Parent = st
+	end
+	-- built from the stroke colour itself, so it follows whatever the shared
+	-- UI stroke is set to instead of hardcoding white
+	local base = Theme.Accent
+	local mid = ST.MenuGradientColor2
+	if typeof(mid) ~= "Color3" then mid = base:Lerp(Color3.new(1, 1, 1), 0.55) end
+	gr.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, base),
+		ColorSequenceKeypoint.new(0.5, mid),
+		ColorSequenceKeypoint.new(1, base),
+	})
+	gr.Rotation = ST.WatermarkGradRot or 0
 	pcall(F.syncWmGlow, wm)
 end
 
@@ -11549,6 +11861,59 @@ local bindsLbl = label({
 })
 F.wmMakeDraggable(watermarkBinds)
 
+-- liquid gradient outline on watermark strokes (Offset flow + soft rotation)
+do
+	local wmList = { watermarkMain, watermarkWorld, watermarkBinds }
+	local acc = 0
+	local phase = 0
+	RunService.RenderStepped:Connect(function(dt)
+		if ST.isUnloaded then return end
+		if ST.WatermarkGradientEnabled == false then return end
+		acc += dt
+		if acc < 0.025 then return end
+		local step = acc
+		acc = 0
+		phase = (phase + step * 0.55) % 1
+		ST.WatermarkGradRot = ((ST.WatermarkGradRot or 0) + step * 28) % 360
+		local base = Theme.Accent
+		if typeof(base) ~= "Color3" then base = Color3.fromRGB(90, 160, 255) end
+		local mid = ST.MenuGradientColor2
+		if typeof(mid) ~= "Color3" then mid = base:Lerp(Color3.new(1, 1, 1), 0.45) end
+		local hi = base:Lerp(Color3.new(1, 1, 1), 0.55)
+		local lo = base:Lerp(Color3.new(0, 0, 0), 0.25)
+		local cs = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, lo),
+			ColorSequenceKeypoint.new(0.25, base),
+			ColorSequenceKeypoint.new(0.5, hi),
+			ColorSequenceKeypoint.new(0.75, mid),
+			ColorSequenceKeypoint.new(1, lo),
+		})
+		for _, wm in ipairs(wmList) do
+			if wm and wm.Parent and wm.Visible then
+				local st = wm:FindFirstChildOfClass("UIStroke")
+				if not st then
+					st = Instance.new("UIStroke")
+					st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+					st.Thickness = 1.4
+					st.Parent = wm
+				end
+				st.Color = Color3.new(1, 1, 1) -- gradient drives colour
+				st.Transparency = 0.15
+				st.Thickness = 1.35
+				local gr = st:FindFirstChildOfClass("UIGradient")
+				if not gr then
+					gr = Instance.new("UIGradient")
+					gr.Parent = st
+				end
+				gr.Color = cs
+				gr.Rotation = ST.WatermarkGradRot
+				-- liquid scroll along the border
+				gr.Offset = Vector2.new(phase * 2 - 1, 0)
+			end
+		end
+	end)
+end
+
 -- Ammo watermark removed (lag source)
 
 task.spawn(function()
@@ -11565,18 +11930,19 @@ task.spawn(function()
 			
 			local activeBinds = {}
 			local order = {"Menu","SUK","ESP","Hitbox","Fly","Heal","SilentAim","TeleportHeal","ReloadSpas","Combo"}
+			local seen = {}
+			local function pushBind(k, v)
+				if not v or v == Enum.KeyCode.Unknown then return end
+				-- display title ("Invis"), not the internal key ("LocalInvis")
+				local title = (_G.CLL_BindTitles and _G.CLL_BindTitles[k]) or k
+				table.insert(activeBinds, string.format("%s · %s", title, v.Name))
+			end
 			for _, k in ipairs(order) do
-				local v = Keys[k]
-				if v and v ~= Enum.KeyCode.Unknown then
-					table.insert(activeBinds, string.format("%s · %s", k, v.Name))
-				end
+				pushBind(k, Keys[k])
+				seen[k] = true
 			end
 			for k, v in pairs(Keys) do
-				if v ~= Enum.KeyCode.Unknown then
-					local known = false
-					for _, o in ipairs(order) do if o == k then known = true break end end
-					if not known then table.insert(activeBinds, string.format("%s · %s", k, v.Name)) end
-				end
+				if not seen[k] then pushBind(k, v) end
 			end
 			local txt
 			if #activeBinds > 0 then
