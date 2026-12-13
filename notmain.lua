@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v13.35 (body-locked VR head)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v13.43 (early reload fix only, dual Fire kept)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -301,6 +301,7 @@ local ST = {
 	HitSoundSlot3On = false,
 	HitSoundSlot3Id = "",
 	SilentAimPart = "Head",
+SilentAimHeadPct = 80, SilentAimTorsoPct = 15, SilentAimLegsPct = 5,
 	GunSoundVolume = 0.9,
 	GunSoundOneForAll = false,
 	GunSoundGlobalId = "",
@@ -2143,23 +2144,49 @@ function InstantReload(tool)
 			okReload = true
 		end)
 		pcall(function() if tool and tool.Parent then ReloadRemote:InvokeServer(tool, "Stop Reload") end end)
-		-- chamber = what client thinks after reload (prefer ReadAmmo, fallback max)
-		local finalCur = nil
-		pcall(function()
-			local c, m = ReadAmmo(tool)
-			finalCur = tonumber(c)
-			maxA = tonumber(m) or maxA
-		end)
-		if okReload then
-			-- use the server value when it replicated; never invent a full mag
+		-- Wait for server ammo to actually land. SFK must not resume on a fake full tube.
+		local finalCur = 0
+		local waited = 0
+		while waited < 2.0 and tool and tool.Parent do
 			local real = tonumber(tool:GetAttribute("CurrentAmmo"))
-			local chamber = math.min(maxA, real or finalCur or maxA)
-			ST._sukChamber = chamber
+			local c = select(1, ReadAmmo(tool))
+			c = tonumber(c) or 0
+			real = real or c
+			if real and real > 0 then
+				finalCur = real
+				-- stable for a moment (Spas inserts shell-by-shell)
+				task.wait(0.08)
+				local real2 = tonumber(tool:GetAttribute("CurrentAmmo")) or select(1, ReadAmmo(tool))
+				real2 = tonumber(real2) or 0
+				if real2 >= real then
+					finalCur = real2
+					break
+				end
+				finalCur = real2
+			end
+			-- still reloading flag → keep waiting
+			if IsReloading and IsReloading() then
+				task.wait(0.1)
+				waited = waited + 0.1
+			else
+				task.wait(0.1)
+				waited = waited + 0.1
+				if finalCur > 0 and waited > 0.4 then break end
+			end
+		end
+		finalCur = math.clamp(tonumber(finalCur) or 0, 0, maxA)
+		if finalCur > 0 then
+			ST._sukChamber = finalCur
 			pcall(function()
-				tool:SetAttribute("ClientAmmo", chamber)
+				tool:SetAttribute("ClientAmmo", finalCur)
+				tool:SetAttribute("CanFire", true)
 			end)
 		else
 			ST._sukChamber = 0
+			pcall(function()
+				tool:SetAttribute("ClientAmmo", 0)
+				tool:SetAttribute("CanFire", false)
+			end)
 		end
 		ST.reloadInProgress = false
 		ST._reloadRunning = false
@@ -2229,21 +2256,28 @@ function MultiFireAt()
 	local realCur, maxA = ReadAmmo(tool)
 	realCur = tonumber(realCur) or 0
 	maxA = math.clamp(tonumber(maxA) or tool:GetAttribute("MaxAmmo") or 8, 1, 12)
+	local serverAmmo = tonumber(tool:GetAttribute("CurrentAmmo"))
+	if serverAmmo == nil then serverAmmo = realCur end
+	-- hard stop while any reload path is live
+	if ST.reloadInProgress or ST._reloadRunning or (IsReloading and IsReloading()) then
+		return
+	end
 	-- always clamp chamber to live ammo (ping desync → blanks)
 	if ST._sukChamber == nil then
-		ST._sukChamber = realCur
+		ST._sukChamber = math.min(realCur, serverAmmo)
 	else
-		ST._sukChamber = math.min(ST._sukChamber, realCur)
+		ST._sukChamber = math.min(ST._sukChamber, realCur, serverAmmo)
 	end
-	-- ClientAmmo lying "full" while server empty: blank streak forces reload
 	local cur = ST._sukChamber or 0
-	if realCur <= 0 or cur <= 0 then
+	-- empty on client OR server → full reload, do not keep firing blanks
+	if realCur <= 0 or serverAmmo <= 0 or cur <= 0 then
 		ST._sukChamber = 0
 		ST._sukBlankStreak = 0
+		pcall(function()
+			tool:SetAttribute("ClientAmmo", 0)
+			tool:SetAttribute("CanFire", false)
+		end)
 		if not ST._reloadRunning then
-			pcall(function()
-				tool:SetAttribute("ClientAmmo", 0)
-			end)
 			task.spawn(function() pcall(InstantReload, tool) end)
 		end
 		return
@@ -2276,11 +2310,23 @@ function MultiFireAt()
 	end
 	local numTargets = #targets
 	if numTargets == 0 then
-		if cur < maxA and not ST._reloadRunning then
+		-- Early reload bug: one empty GetTargets tick (kill lag / 0.1s cache)
+		-- called InstantReload while CurrentAmmo was still 5+. Require sustained
+		-- empty list AND only then top up — never because chamber < max alone
+		-- on a flicker.
+		ST._sukEmptyTicks = (ST._sukEmptyTicks or 0) + 1
+		if ST._sukEmptyTicks >= 8 and cur < maxA and not ST._reloadRunning then
+			local serverLeft = tonumber(tool:GetAttribute("CurrentAmmo"))
+			-- if server still has shells and we might get targets again, wait more
+			if serverLeft and serverLeft > 0 and ST._sukEmptyTicks < 20 then
+				return
+			end
+			ST._sukEmptyTicks = 0
 			task.spawn(function() pcall(InstantReload, tool) end)
 		end
 		return
 	end
+	ST._sukEmptyTicks = 0
 
 	pcall(function()
 		tool:SetAttribute("Cooldown", false)
@@ -2339,25 +2385,28 @@ function MultiFireAt()
 			end
 		end)
 	end
-	-- after volley, if ClientAmmo never dropped vs pre-shot → server rejected shells
+	-- Resync chamber to server. InstantReload ONLY when server tube is actually 0.
+	-- This was the early-reload path: after ~2–3 shots blank-streak fired reload
+	-- while CurrentAmmo was still 5+.
 	task.defer(function()
-		task.wait(0.05)
+		task.wait(0.08)
 		pcall(function()
 			local after = tonumber(tool:GetAttribute("CurrentAmmo"))
-			local before = tonumber(ST._sukServerAmmoBeforeShot)
-			if after and before and after >= before and before > 0 and (ST._sukChamber or 0) < before then
-				ST._sukBlankStreak = (ST._sukBlankStreak or 0) + 1
-			else
+			if after == nil then return end
+			if after <= 0 then
+				ST._sukChamber = 0
 				ST._sukBlankStreak = 0
-			end
-			if (ST._sukBlankStreak or 0) >= 2 then
-				-- silently resync the chamber to what the server actually has
-				ST._sukChamber = after or 0
-				ST._sukBlankStreak = 0
-				if not ST._reloadRunning then
+				if not ST._reloadRunning and not ST.reloadInProgress then
 					task.spawn(function() pcall(InstantReload, tool) end)
 				end
+				return
 			end
+			-- still have real shells → keep shooting, only clamp chamber
+			ST._sukChamber = math.min(tonumber(ST._sukChamber) or after, after)
+			pcall(function()
+				tool:SetAttribute("ClientAmmo", ST._sukChamber)
+			end)
+			ST._sukBlankStreak = 0
 		end)
 	end)
 
@@ -2376,9 +2425,9 @@ function MultiFireAt()
 		muzzle = (hand and hand.Position) or (hrp and (hrp.Position + hrp.CFrame.LookVector * 1.5 + Vector3.new(0, 1.2, 0)))
 	end
 	if typeof(muzzle) ~= "Vector3" then return end
-	local realMuzzle = muzzle
-	-- invis: origin from clone on map (not void orbit body)
-	muzzle = LI_GetShotOrigin(muzzle)
+	-- invis: NEVER use the ghost clone / void Firepoint as the packet origin
+	local realMuzzle = LI_GetShotOrigin(muzzle)
+	muzzle = realMuzzle
 
 	-- lead prediction: velocity + short history (void-orbit targets need more lead)
 	local hitPos = head.Position
@@ -2572,11 +2621,21 @@ task.spawn(function()
 			local t0 = ST._reloadStartedAt
 			if typeof(t0) ~= "number" then
 				ST._reloadStartedAt = os.clock()
-			elseif (os.clock() - t0) > 3.5 then
+			elseif (os.clock() - t0) > 5.0 then
+				-- unstick, but if still empty leave chamber at 0 so MultiFireAt re-triggers reload
+				local tool = F.sukGetToolFast and F.sukGetToolFast() or GetSpas()
+				local ammo = 0
+				if tool then
+					ammo = tonumber(tool:GetAttribute("CurrentAmmo")) or select(1, ReadAmmo(tool)) or 0
+				end
 				ST.reloadInProgress = false
 				ST._reloadRunning = false
 				ST._reloadStartedAt = nil
-				-- allow next empty cycle to retry InstantReload
+				if ammo <= 0 then
+					ST._sukChamber = 0
+				else
+					ST._sukChamber = math.min(tonumber(ST._sukChamber) or ammo, ammo)
+				end
 			end
 		else
 			ST._reloadStartedAt = nil
@@ -4054,49 +4113,6 @@ function F.vrHideHeadAccessories(char, hide)
 	end)
 end
 
--- Dedicated RMB accessory transparency: independent of the VR loop.
-local accRMB = false
-UIS.InputBegan:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseButton2 then accRMB = true end
-end)
-UIS.InputEnded:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseButton2 then accRMB = false end
-end)
-RunService:BindToRenderStep("CLL_AccessoryFade", Enum.RenderPriority.Last.Value, function()
-	if ST.isUnloaded or not ST.VREnabled then return end
-	local char = LocalPlayer.Character
-	if not char then return end
-	if accRMB then
-		F.vrHideHeadAccessories(char, true)
-		-- body at 0.3 while looking down; accessories stay at 1 and invis wins
-		if not ST.LocalInvisEnabled then
-			pcall(function()
-				for _, p in ipairs(char:GetDescendants()) do
-					if p:IsA("BasePart") and not p:FindFirstAncestorOfClass("Accessory")
-						and not p:FindFirstAncestorOfClass("Hat") then
-						p.LocalTransparencyModifier = 0.9
-					end
-				end
-			end)
-		end
-	else
-		if char:GetAttribute("CLL_AccHidden") then
-			F.vrHideHeadAccessories(char, false)
-		end
-		if not ST.LocalInvisEnabled then
-			pcall(function()
-				for _, p in ipairs(char:GetDescendants()) do
-					if p:IsA("BasePart") and not p:FindFirstAncestorOfClass("Accessory")
-						and not p:FindFirstAncestorOfClass("Hat") then
-						p.LocalTransparencyModifier = 0
-					end
-				end
-			end)
-		end
-	end
-end)
-
-
 --// ==================== VR ENABLED FORCE (53-style: ONLY VREnabled) ====================
 -- GetVRFocus / UserCFrameChanged fakes made CameraModule enter real-VR path and fight Scriptable cam.
 do
@@ -4751,6 +4767,86 @@ RunService:BindToRenderStep("CLL_VR", Enum.RenderPriority.Last.Value, function(d
 			end)
 		end
 	end
+	-- RMB fade also applied here; dedicated CLL_VRFade step is the one that wins.
+	if looking and not ST.LocalInvisEnabled then
+		pcall(vrApplyFade, char, true)
+		pcall(F.vrHideHeadAccessories, char, true)
+	end
+end)
+
+-- VR RMB body fade.
+-- PlayerModule TransparencyController writes LocalTransparencyModifier every frame.
+-- BindToRenderStep(Last) runs BEFORE RenderStepped:Connect, so a single early
+-- RenderStepped loses if the game reconnects on CharacterAdded after us.
+-- Fix: PreRender (if present) + Bind Last+1000 + rebind after every spawn.
+local vrFadeOn = false
+local vrFadeConn = nil
+local function vrApplyFade(char, on)
+	if not char then return end
+	local mod = on and 1 or 0
+	for _, p in ipairs(char:GetDescendants()) do
+		if p:IsA("BasePart") then
+			p.LocalTransparencyModifier = mod
+		elseif p:IsA("Decal") or p:IsA("Texture") then
+			p.LocalTransparencyModifier = mod
+		end
+	end
+	-- named limbs first (some games only touch these)
+	for _, n in ipairs({
+		"Head", "Torso", "UpperTorso", "LowerTorso",
+		"Left Arm", "Right Arm", "Left Leg", "Right Leg",
+		"LeftUpperArm", "RightUpperArm", "LeftLowerArm", "RightLowerArm",
+		"LeftHand", "RightHand", "LeftUpperLeg", "RightUpperLeg",
+		"LeftLowerLeg", "RightLowerLeg", "LeftFoot", "RightFoot",
+		"HumanoidRootPart",
+	}) do
+		local p = char:FindFirstChild(n)
+		if p and p:IsA("BasePart") then
+			p.LocalTransparencyModifier = mod
+		end
+	end
+end
+local function vrFadeStep()
+	if ST.isUnloaded then return end
+	local char = LocalPlayer.Character
+	local hold = ST.VREnabled and char
+		and UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
+	-- LocalInvis already hides the real body; still fade when not invis
+	if hold and not ST.LocalInvisEnabled then
+		vrApplyFade(char, true)
+		pcall(F.vrHideHeadAccessories, char, true)
+		vrFadeOn = true
+	elseif vrFadeOn then
+		vrApplyFade(char, false)
+		pcall(F.vrHideHeadAccessories, char, false)
+		vrFadeOn = false
+	end
+end
+local function vrInstallFade()
+	pcall(function()
+		RunService:UnbindFromRenderStep("CLL_VRFade")
+	end)
+	if vrFadeConn then
+		pcall(function() vrFadeConn:Disconnect() end)
+		vrFadeConn = nil
+	end
+	-- highest bind priority among our steps
+	pcall(function()
+		RunService:BindToRenderStep(
+			"CLL_VRFade",
+			(Enum.RenderPriority.Last.Value or 2000) + 1000,
+			vrFadeStep
+		)
+	end)
+	-- PreRender is the last pre-frame signal on modern clients
+	local ev = RunService:FindFirstChild("PreRender") and RunService.PreRender or RunService.RenderStepped
+	vrFadeConn = ev:Connect(vrFadeStep)
+end
+vrInstallFade()
+LocalPlayer.CharacterAdded:Connect(function()
+	-- game PlayerModule re-hooks transparency after spawn — rebind after it
+	task.defer(vrInstallFade)
+	task.delay(0.5, vrInstallFade)
 end)
 
 LocalPlayer.CharacterAdded:Connect(function(c)
@@ -7408,7 +7504,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v13.35", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v13.43", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(178, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -8486,8 +8582,27 @@ local LI = {
 -- stand while the body is teleported far away. A Firepoint inside the void
 -- makes the server-side ray start 20k+ studs from the target -> no damage.
 function LI_GetShotOrigin(fallback)
-	if ST.LocalInvisEnabled and LI.groundCF then
+	-- SFK must NOT originate at the walking ghost. Use the real-body stand:
+	-- freeze pin (while firing) → groundCF at enable → raw HRP → fallback.
+	if not ST.LocalInvisEnabled then
+		return fallback
+	end
+	if LI.freezeCF and typeof(LI.freezeCF) == "CFrame" then
+		return LI.freezeCF.Position + Vector3.new(0, 1.4, 0)
+	end
+	if LI.groundCF and typeof(LI.groundCF) == "CFrame" then
 		return LI.groundCF.Position + Vector3.new(0, 1.4, 0)
+	end
+	local char = LocalPlayer.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if hrp then
+		local pos
+		LI._readRaw = true
+		pcall(function() pos = hrp.Position end)
+		LI._readRaw = false
+		if typeof(pos) == "Vector3" then
+			return pos + Vector3.new(0, 1.4, 0)
+		end
 	end
 	return fallback
 end
@@ -9622,7 +9737,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v13.35"
+	vBuild.Text = "v13.43"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
