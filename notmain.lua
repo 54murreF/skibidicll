@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v13.43 (early reload fix only, dual Fire kept)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v14.06 (fade + grab + kick fixes)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -217,8 +217,11 @@ local ST = {
 	FullbrightEnabled = false,
 	FullbrightBrightness = 2,
 	UIOpacity = 0.1,
+	MenuCornerRadius = 18,
+	ComboKickJump = 30, ComboJumpKick = 40, ComboAfterKick = 0, -- window corner radius (px)
 	MenuGridEnabled = false,
 	MenuGridSpeed = 1,
+	MenuGridFlow = true,
 	MenuGridTransparency = 0.42,
 	MenuGridColor = Color3.fromRGB(80, 140, 255),
 	MenuBgStyle = "grid",
@@ -249,13 +252,15 @@ local ST = {
 	DamageNumbersMaxDist = 450,
 	AccentH = 220, AccentS = 0.78, AccentV = 1,
 	WatermarkMainVisible = false,
+	KillCursorWingsEnabled = true,
 	WatermarkBindsVisible = false,
 	WatermarkWorldVisible = false,
+	WatermarkTransparency = 0.3,
 	WatermarkGradientEnabled = true,
 	WatermarkGradRot = 0,
 	isUnloaded = false,
 	SilentAimEnabled = false,
-	MenuMusicEnabled = false,
+	EggPistolov = false,
 	MenuMusicId = "",
 	MenuMusicVolume = 0.4,
 	SilentAimFOV = 90,
@@ -272,7 +277,7 @@ local ST = {
 	SkyAutoSuk = false, -- SKY is PTP, not SUK
 	SkyFireDelay = 0.08,
 	LocalInvisEnabled = false,
-	-- "orbit" = park + fast circle | "teleport" = far-away jump + orbit (friend's SFK protect)
+	-- "orbit" = park + fast circle | "teleport" = far-away jump + orbit
 	LocalInvisMethod = "orbit",
 	LocalInvisParkRight = 350,
 	LocalInvisParkUp = 400,
@@ -739,6 +744,11 @@ local Keys = {
 	MenuMusic = Enum.KeyCode.Unknown,
 	Sky = Enum.KeyCode.Unknown,
 	LocalInvis = Enum.KeyCode.Unknown,
+	DropkickCursor = Enum.KeyCode.Unknown,
+	AutoCombo = Enum.KeyCode.Unknown,
+	KickCursor = Enum.KeyCode.Unknown,
+	BackKickCursor = Enum.KeyCode.Unknown,
+	VRGrabRight = Enum.KeyCode.Unknown, VRGrabLeft = Enum.KeyCode.Unknown,
 }
 
 
@@ -801,7 +811,7 @@ local LANG = {
 		-- feature titles
 		t_suk = "Включить SUK",
 		t_suk_muzzle = "SUK: дуло + скорость",
-		d_suk_muzzle = "Fire-пакет от настоящего дула с velocity 10000, как у рабочего SFK.",
+		d_suk_muzzle = "Fire-пакет от настоящего дула с velocity 10000.",
 		t_suk_rps = "Firerate RPS",
 		t_suk_delay = "Fire Delay (Safe)",
 		t_suk_targets = "Targets / tick",
@@ -909,7 +919,7 @@ local LANG = {
 		profile_server = "Server",
 		t_suk = "Enable SUK",
 		t_suk_muzzle = "SUK: muzzle velocity",
-		d_suk_muzzle = "Sends Fire from the real muzzle with velocity 10000 (friend's working SFK style).",
+		d_suk_muzzle = "Sends Fire from the real muzzle with velocity 10000.",
 		t_suk_rps = "Firerate RPS",
 		t_suk_delay = "Fire Delay (Safe)",
 		t_suk_targets = "Targets / tick",
@@ -1729,7 +1739,7 @@ function F.disableHoldDuration(obj)
 end
 task.spawn(function()
 	for _, v in pairs(workspace:GetDescendants()) do pcall(F.disableHoldDuration, v) end
-	table.insert(Connections, workspace.DescendantAdded:Connect(disableHoldDuration))
+	table.insert(Connections, workspace.DescendantAdded:Connect(F.disableHoldDuration))
 end)
 
 function GetTargets()
@@ -2484,7 +2494,7 @@ function MultiFireAt()
 		end)
 	end
 
-	-- HOT PATH: working SFK (notmain) — muzzle Fire so the server accepts range,
+	-- HOT PATH: muzzle Fire so the server accepts range,
 	-- then nearHead Fire + head Hits. Flag so silent cannot aim this at the cursor.
 	_G.CLL_SUK_FIRING = true
 	_G.CLL_FreezeUntil = os.clock() + 0.25
@@ -2754,7 +2764,7 @@ end
 -- never applies. Each shell still sends the real Fire packet and starts a real
 -- local pellet cast, so the game itself emits the genuine Hit packet.
 -- NO auto-reload: the tube ends empty and you reload manually.
-function F.dumpFireOne(tool)
+function F.dumpFireOne(tool, aimOverride)
 	if not tool or not tool.Parent then return false end
 	local char = LocalPlayer.Character
 	if not char or tool.Parent ~= char then return false end
@@ -2766,7 +2776,7 @@ function F.dumpFireOne(tool)
 	if not fp then return false end
 	local origin = fp.WorldPosition
 	local dir = nil
-	local part = ST.SilentAimEnabled and (_G.CLL_AimPart or (GetClosestAimPartInFOV and GetClosestAimPartInFOV()))
+	local part = aimOverride or (ST.SilentAimEnabled and (_G.CLL_AimPart or (GetClosestAimPartInFOV and GetClosestAimPartInFOV())))
 	if part and part.Parent then
 		dir = part.Position - origin
 	else
@@ -2840,15 +2850,16 @@ function F.runShotgunDump()
 		-- pcall + unconditional reset: an error here used to leave _dumpBusy
 		-- stuck forever, which is exactly "dump does not work anymore"
 		pcall(function()
+			local targets = (GetTargets and GetTargets()) or {}
 			for i = 1, n do
 				if ST.isUnloaded then reason = "unloaded"; break end
 				if not ST.ShotgunDumpEnabled then reason = "toggle off"; break end
 				if not tool or not tool.Parent then reason = "tool gone"; break end
 				if not F.isShotgunTool(tool) then reason = "not shotgun"; break end
-				if (tonumber(select(1, ReadAmmo(tool))) or 0) <= 0 then reason = "empty"; break end
-				if not F.dumpFireOne(tool) then reason = "fire failed"; break end
-				-- one frame floor + small gap: enough for remote, not a lag burst
-				task.wait(0.035)
+				local t = (#targets > 0) and targets[((i - 1) % #targets) + 1] or nil
+				local aim = t and t.head or nil
+				if not F.dumpFireOne(tool, aim) then reason = "fire failed"; break end
+				task.wait(0.008)
 			end
 			-- empty tube, manual reload only
 			pcall(function()
@@ -3134,7 +3145,10 @@ end
 
 -- FOV Lock Logic (Aggressive)
 workspace.CurrentCamera:GetPropertyChangedSignal("FieldOfView"):Connect(function()
-	if ST.CameraFOVLocked then workspace.CurrentCamera.FieldOfView = ST.CameraFOVValue end
+	if ST.CameraFOVLocked and workspace.CurrentCamera.FieldOfView ~= ST.CameraFOVValue then
+		workspace.CurrentCamera.FieldOfView = ST.CameraFOVValue
+	end
+	if type(_G.CLL_ForceFadePulse) == "function" then task.defer(_G.CLL_ForceFadePulse) end
 end)
 RunService.RenderStepped:Connect(function()
 	if ST.CameraFOVLocked and workspace.CurrentCamera.FieldOfView ~= ST.CameraFOVValue then
@@ -3909,23 +3923,9 @@ function vrInitCharacter(char, force)
 		local hrp = char:FindFirstChild("HumanoidRootPart")
 		local base = (hrp and hrp.CFrame) or CFrame.new()
 		-- NEVER write CFrame.new() (0,0,0) — server teleports you to origin
-		-- Install the game's own VR handler locally so arms attach to HRP here
-		-- as well as on other clients.
-		pcall(function()
-			local modules = ReplicatedStorage:FindFirstChild("Modules")
-			local fx = modules and modules:FindFirstChild("Fx")
-			local vr = fx and fx:FindFirstChild("VR")
-			local initMod = vr and vr:FindFirstChild("VR_INIT")
-			if initMod then
-				char:SetAttribute("DID_VR", nil)
-				require(initMod).start(char)
-			end
-		end)
+		-- Only the grab state attributes go to the server. Arm CFrames stay local.
 		char:SetAttribute("DID_VR", true)
 		char:SetAttribute("VR", true)
-		char:SetAttribute("VR_HEAD_CFRAME", base * CFrame.new(0, 1.5, 0))
-		char:SetAttribute("VR_RIGHT_ARM_CFRAME", base * CFrame.new(1.05, 0.4, -1.0))
-		char:SetAttribute("VR_LEFT_ARM_CFRAME", base * CFrame.new(-1.05, 0.4, -1.0))
 		-- do not set VR_ROOTPART_CFRAME on init (causes pull)
 		char:SetAttribute("VR_RIGHT_ARM_RECOIL", CFrame.new(0, 0, 0)) -- relative identity ok
 		char:SetAttribute("VR_LEFT_ARM_RECOIL", CFrame.new(0, 0, 0))
@@ -4111,6 +4111,93 @@ function F.vrHideHeadAccessories(char, hide)
 			end
 		end
 	end)
+end
+
+-- Bulletproof local fade: enforce the value at the PART level so the game's
+-- per-frame LocalTransparencyModifier writes cannot win. Per-instance only.
+-- Hands/arms must never be locally faded in VR.
+local VR_FADE_KEEP = {
+	["Right Arm"] = true, ["Left Arm"] = true,
+	["RightUpperArm"] = true, ["LeftUpperArm"] = true,
+	["RightLowerArm"] = true, ["LeftLowerArm"] = true,
+	["RightHand"] = true, ["LeftHand"] = true,
+}
+-- Order-independent fade enforcement: the game's TransparencyController writes
+-- LocalTransparencyModifier at its own point in the frame. Watching the property
+-- itself means our value wins no matter who wrote last. No metatable tricks, so
+-- CFrame/movement and hand teleport stay untouched.
+local fadeWatch = {}
+local function fadeWatchPart(p)
+	if fadeWatch[p] or not p:IsA("BasePart") then return end
+	local ok, conn = pcall(function()
+		return p:GetPropertyChangedSignal("LocalTransparencyModifier"):Connect(function()
+			if ST.isUnloaded or not ST.VREnabled or ST.LocalInvisEnabled or not p.Parent then return end
+			local want = VR_FADE_KEEP[p.Name] and 0 or 0.9
+			if p.LocalTransparencyModifier ~= want then
+				p.LocalTransparencyModifier = want
+			end
+		end)
+	end)
+	if ok and conn then fadeWatch[p] = conn end
+end
+local function fadeWatchCleanup()
+	for p, conn in pairs(fadeWatch) do
+		if not p.Parent then
+			pcall(function() conn:Disconnect() end)
+			fadeWatch[p] = nil
+		end
+	end
+end
+-- The game only recomputes LocalTransparencyModifier on camera changes. If it
+-- never writes after spawn the body stays opaque, so generate that change
+-- ourselves and keep a later writer as a second line of defence.
+local lastFadePulse = 0
+local function forceFadePulse()
+	if ST.isUnloaded or not ST.VREnabled then return end
+	local nowT = os.clock()
+	if nowT - lastFadePulse < 0.03 then return end
+	lastFadePulse = nowT
+	local char = LocalPlayer.Character
+	if not char then return end
+	for _, p in ipairs(char:GetDescendants()) do
+		if p:IsA("BasePart") and not VR_FADE_KEEP[p.Name] then
+			pcall(function()
+				p.LocalTransparencyModifier = 0.88
+				p.LocalTransparencyModifier = 0.9
+			end)
+		end
+	end
+end
+_G.CLL_ForceFadePulse = forceFadePulse
+
+-- NoRecoil / FOV lock write CameraOffset and FieldOfView at different points
+-- in the frame; every such write makes the camera re-evaluate local transparency.
+-- Re-assert the fade on those changes instead of guessing render order.
+local fadeCamConns = {}
+local function hookFadeCamera()
+	for _, c in ipairs(fadeCamConns) do pcall(function() c:Disconnect() end) end
+	fadeCamConns = {}
+	local cam = workspace.CurrentCamera
+	if cam then
+		table.insert(fadeCamConns, cam:GetPropertyChangedSignal("FieldOfView"):Connect(function()
+			task.defer(forceFadePulse)
+		end))
+	end
+	local char = LocalPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if hum then
+		table.insert(fadeCamConns, hum:GetPropertyChangedSignal("CameraOffset"):Connect(function()
+			task.defer(forceFadePulse)
+		end))
+	end
+end
+
+task.defer(hookFadeCamera)
+-- Disabled: per-part metatable proxies on Roblox Instances broke engine CFrame
+-- writes (VR movement + hand teleport stopped working). The per-frame fade below
+-- is enough; it now also forces arms/hands back to 0.
+function F.CLL_EnforceFade(char, on)
+	return
 end
 
 --// ==================== VR ENABLED FORCE (53-style: ONLY VREnabled) ====================
@@ -4376,6 +4463,105 @@ function setVREnabled(on, fromUser)
 end
 
 
+-- Remote VR grab: hands fly to the cursor target, grab it, then return.
+-- Character itself never teleports; arms are local-only.
+function F.RemoteVRGrab(side)
+	-- Any distance: cursor model first, then nearest player to the 3D cursor point,
+	-- then nearest player along the camera look. No viewport / range gate.
+	if not SwingRemote or not SwingRemote.Parent then
+		pcall(function()
+			local r = ReplicatedStorage:FindFirstChild("Remotes")
+			SwingRemote = r and (r:FindFirstChild("Swing") or r:FindFirstChild("swing"))
+		end)
+	end
+	if not SwingRemote then return end
+	local cam = workspace.CurrentCamera
+	local mouse = LocalPlayer:GetMouse()
+	local target, best = nil, math.huge
+	local function valid(m)
+		if not m or m == LocalPlayer.Character then return false end
+		local h = m:FindFirstChildOfClass("Humanoid")
+		if not h or h.Health <= 0 then return false end
+		local p = Players:GetPlayerFromCharacter(m)
+		if p and (p == LocalPlayer or (IsProtected and IsProtected(p))) then return false end
+		return true
+	end
+	pcall(function()
+		local t = mouse and mouse.Target
+		if t then
+			local m = t:FindFirstAncestorOfClass("Model")
+			if valid(m) then target = m end
+		end
+	end)
+	if not target then
+		local hit = mouse and mouse.Hit and mouse.Hit.Position
+		if hit then
+			for _, plr in ipairs(Players:GetPlayers()) do
+				if plr ~= LocalPlayer and plr.Character and not (IsProtected and IsProtected(plr)) then
+					local m = plr.Character
+					local h = m:FindFirstChildOfClass("Humanoid")
+					local hrp = m:FindFirstChild("HumanoidRootPart") or m:FindFirstChild("Head")
+					if h and hrp and h.Health > 0 then
+						local d = (hrp.Position - hit).Magnitude
+						if d < best then best, target = d, m end
+					end
+				end
+			end
+		end
+	end
+	if not target and cam then
+		local origin, look = cam.CFrame.Position, cam.CFrame.LookVector
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr ~= LocalPlayer and plr.Character and not (IsProtected and IsProtected(plr)) then
+				local m = plr.Character
+				local h = m:FindFirstChildOfClass("Humanoid")
+				local hrp = m:FindFirstChild("HumanoidRootPart") or m:FindFirstChild("Head")
+				if h and hrp and h.Health > 0 then
+					local rel = hrp.Position - origin
+					local dist = rel.Magnitude
+					if dist > 0.01 then
+						local score = dist * (2 - rel.Unit:Dot(look))
+						if score < best then best, target = score, m end
+					end
+				end
+			end
+		end
+	end
+	if not target then
+		if type(CLL_Notify) == "function" then pcall(CLL_Notify, "GRAB", "no target") end
+		return
+	end
+	local hrp = target:FindFirstChild("HumanoidRootPart") or target:FindFirstChild("Head")
+	if not hrp then return end
+	local aim = hrp.Position
+	local roll = CFrame.Angles(math.rad(90), 0, 0)
+	local right = CFrame.lookAt(aim + Vector3.new(0.45, 0.2, 0), aim) * roll
+	local left  = CFrame.lookAt(aim + Vector3.new(-0.45, 0.2, 0), aim) * roll
+	_G.CLL_VR_FORCE_HANDS = { right = right, left = left, expires = os.clock() + 0.3 }
+	pcall(function()
+		local c = LocalPlayer.Character
+		for _, pair in ipairs({ { "Right Arm", right }, { "Left Arm", left } }) do
+			local limb = c and c:FindFirstChild(pair[1])
+			if limb and limb:IsA("BasePart") then
+				limb.CanCollide = false
+				limb.Anchored = true
+				limb.CFrame = pair[2]
+			end
+		end
+	end)
+
+
+	local arm = (side == "LEFT_ARM") and "LEFT_ARM" or "RIGHT_ARM"
+	local other = (arm == "RIGHT_ARM") and "LEFT_ARM" or "RIGHT_ARM"
+	for i = 1, 3 do
+		pcall(function() SwingRemote:FireServer("Grabmove", arm, target) end)
+		pcall(function() SwingRemote:FireServer("Grabmove", other, target) end)
+		if i < 3 then task.wait(0.02) end
+	end
+	if type(CLL_Notify) == "function" then pcall(CLL_Notify, "GRAB", target.Name) end
+end
+
+
 -- old VR grab (12.36): Q/G picks the closest living player within 28 studs into hands
 UIS.InputBegan:Connect(function(input, _)
 	if ST.isUnloaded or ST.isBinding then return end
@@ -4383,6 +4569,24 @@ UIS.InputBegan:Connect(function(input, _)
 	local code = input.KeyCode
 	local isQ = (code == Enum.KeyCode.Q or code == Enum.KeyCode.ButtonB)
 	local isG = (code == Enum.KeyCode.G or code == Enum.KeyCode.ButtonY)
+	local function grabPressed(bind)
+		if typeof(bind) ~= "EnumItem" or bind == Enum.KeyCode.Unknown then return false end
+		if bind.EnumType == Enum.KeyCode then return code == bind end
+		if bind.EnumType == Enum.UserInputType then return input.UserInputType == bind end
+		return false
+	end
+	local grabR, grabL = grabPressed(Keys.VRGrabRight), grabPressed(Keys.VRGrabLeft)
+	if grabR or grabL then
+		-- VR grab is VR-only: outside VR it leaves the camera in a broken state
+		if not ST.VREnabled then return end
+		pcall(function() if F.installVRSpoof then F.installVRSpoof() end end)
+		pcall(function()
+			local c = LocalPlayer.Character
+			if c then c:SetAttribute("DID_VR", true); c:SetAttribute("VR", true) end
+		end)
+		pcall(F.RemoteVRGrab, grabR and "RIGHT_ARM" or "LEFT_ARM")
+		return
+	end
 	if not isQ and not isG then return end
 	if not ST.VREnabled then return end
 	if ST.VRCarryTest == false then return end
@@ -4393,21 +4597,6 @@ UIS.InputBegan:Connect(function(input, _)
 	local root = char:FindFirstChild("HumanoidRootPart")
 	if not hum or not root or hum.Health <= 0 then return end
 	if char:GetAttribute("Downed") or char:GetAttribute("Ragdoll") then return end
-	local origin = root.Position
-	local victim, bestD = nil, 28
-	for _, plr in ipairs(Players:GetPlayers()) do
-		if plr ~= LocalPlayer and plr.Character then
-			local hrp = plr.Character:FindFirstChild("HumanoidRootPart") or plr.Character:FindFirstChild("Head")
-			local oh = plr.Character:FindFirstChildOfClass("Humanoid")
-			if hrp and oh and oh.Health > 0 then
-				local d = (hrp.Position - origin).Magnitude
-				if d <= bestD then
-					bestD, victim = d, plr.Character
-				end
-			end
-		end
-	end
-	if not victim then return end
 	_G.CLL_GrabMirrorAt = os.clock()
 	pcall(function()
 		char:SetAttribute("GloryKillCooldown", nil)
@@ -4415,34 +4604,26 @@ UIS.InputBegan:Connect(function(input, _)
 		char:SetAttribute("Dropkick", nil)
 		hum:SetAttribute("Stunned", nil)
 	end)
-	if not SwingRemote or not SwingRemote.Parent then
-		pcall(function()
-			local r = ReplicatedStorage:FindFirstChild("Remotes")
-			SwingRemote = r and (r:FindFirstChild("Swing") or r:FindFirstChild("swing"))
-		end)
-	end
-	if not SwingRemote then return end
-	-- ensure VR spoof is live so native Keybinds ALSO accept grab state
 	pcall(function() if F.installVRSpoof then F.installVRSpoof() end end)
 	pcall(function()
 		char:SetAttribute("DID_VR", true)
 		char:SetAttribute("VR", true)
 	end)
-	-- soft close-in: grab range needs HRP near victim (hands-only does no damage)
-	pcall(function()
-		local vhrp = victim:FindFirstChild("HumanoidRootPart") or victim:FindFirstChild("Head")
-		if not vhrp or not root then return end
-		local dist = (root.Position - vhrp.Position).Magnitude
-		if dist > 10 and dist < 40 then
-			local dir = (vhrp.Position - root.Position)
-			if dir.Magnitude > 0.1 then
-				local dest = vhrp.Position - dir.Unit * 4 + Vector3.new(0, 1.2, 0)
-				root.CFrame = CFrame.new(dest, vhrp.Position)
-				root.AssemblyLinearVelocity = Vector3.zero
+	-- Normal VR grab (Q/G): nearby victim only, no hand teleport.
+	local victim, bestD = nil, 28
+	local origin = root.Position
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= LocalPlayer and plr.Character and not IsProtected(plr) then
+			local hrp = plr.Character:FindFirstChild("HumanoidRootPart") or plr.Character:FindFirstChild("Head")
+			local oh = plr.Character:FindFirstChildOfClass("Humanoid")
+			if hrp and oh and oh.Health > 0 then
+				local d = (hrp.Position - origin).Magnitude
+				if d <= bestD then bestD, victim = d, plr.Character end
 			end
 		end
-	end)
-	-- protocol that worked on old builds: both arms once (no defer spam)
+	end
+	if not victim then return end
+	if not SwingRemote or not SwingRemote.Parent then return end
 	pcall(function() SwingRemote:FireServer("Grabmove", "RIGHT_ARM", victim) end)
 	pcall(function() SwingRemote:FireServer("Grabmove", "LEFT_ARM", victim) end)
 end)
@@ -4534,18 +4715,20 @@ RunService:BindToRenderStep("CLL_VR", Enum.RenderPriority.Last.Value, function(d
 		vrInitCharacter(char)
 	end
 	local looking = UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
+	local seated = F.CLL_IsSeated and F.CLL_IsSeated() or false
+	local camLook = looking and not seated
 	-- LockCurrentPosition keeps the cursor where it is and makes GetMouseDelta non-zero.
 	-- LockCenter is what yanked the cursor to the middle — do not use it.
 	pcall(function()
-		UIS.MouseIconEnabled = not looking
-		UIS.MouseBehavior = looking and Enum.MouseBehavior.LockCurrentPosition or Enum.MouseBehavior.Default
+		UIS.MouseIconEnabled = not camLook
+		UIS.MouseBehavior = camLook and Enum.MouseBehavior.LockCurrentPosition or Enum.MouseBehavior.Default
 	end)
-	if looking and not vrRmbWas and cam then
+	if camLook and not vrRmbWas and cam then
 		local cf = cam.CFrame
 		VR_Cam_Rotation = cf - cf.Position
 	end
-	vrRmbWas = looking
-	if looking then
+	vrRmbWas = camLook
+	if camLook then
 		local d = UIS:GetMouseDelta()
 		if typeof(d) == "Vector2" and (d.X ~= 0 or d.Y ~= 0) then
 			VR_Cam_Rotation = CFrame.Angles(0, math.rad(-d.X * 0.35), 0)
@@ -4582,7 +4765,7 @@ RunService:BindToRenderStep("CLL_VR", Enum.RenderPriority.Last.Value, function(d
 
 	-- Head stays ON the body; RMB only changes its orientation.
 	local headCF = hrp.CFrame * CFrame.new(0, 1.5, 0)
-	if looking then
+	if camLook then
 		local rot = VR_Cam_Rotation
 		if typeof(rot) ~= "CFrame" then rot = CFrame.new() end
 		headCF = CFrame.new(headCF.Position) * (rot - rot.Position)
@@ -4597,9 +4780,11 @@ RunService:BindToRenderStep("CLL_VR", Enum.RenderPriority.Last.Value, function(d
 			if hum then cam.CameraSubject = hum end
 		end
 	end
-	-- do NOT anchor/teleport the head (Neck stays on; that drag made walk tiny)
+	-- Head follows the camera position locally (on top of the body).
 	if headPart and headPart:IsA("BasePart") then
 		if headPart.Anchored then headPart.Anchored = false end
+		-- head CFrame is driven by the game's VR handler from attributes; writing
+		-- it locally too made the head fight the handler and shake.
 	end
 
 	local reach = math.clamp(ST.VRHandExtend or 0, 0, 10)
@@ -4724,22 +4909,40 @@ RunService:BindToRenderStep("CLL_VR", Enum.RenderPriority.Last.Value, function(d
 		limb:SetAttribute("CLL_VR_Anchored", true)
 		limb.CFrame = worldCF
 	end
-	-- Local attach (old working versions): anchor arms and write CFrame so they
-	-- stay glued to the body here; VR_UPDATE below replicates them for others.
+	-- Local attach: anchor arms and write CFrame so they stay on the body.
+	-- remote grab override: hands snap to the target, then return
+	pcall(function()
+		local fh = _G.CLL_VR_FORCE_HANDS
+		if fh and os.clock() < (fh.expires or 0) then
+			if fh.right then rightHand = fh.right end
+			if fh.left then leftHand = fh.left end
+		end
+	end)
 	driveLimb("Right Arm", rightHand)
 	driveLimb("Left Arm", leftHand)
 	if headPart and headPart:IsA("BasePart") and headPart.Anchored then
 		headPart.Anchored = false
 	end
 
+	-- Arms are local only. Only the head is sent, so it is visible to others.
 	pcall(function()
-		char:SetAttribute("VR_RIGHT_ARM_CFRAME", rightHand)
-		char:SetAttribute("VR_LEFT_ARM_CFRAME", leftHand)
-		char:SetAttribute("VR_HEAD_CFRAME", headCF)
-		-- VR_INIT on every client needs a non-identity root to move the arms.
-		char:SetAttribute("VR_ROOTPART_CFRAME", hrp.CFrame)
 		char:SetAttribute("VR_CAMERA_RECOIL", Vector3.zero)
 	end)
+	local fh = _G.CLL_VR_FORCE_HANDS
+	local fhOn = fh and os.clock() < (fh.expires or 0)
+	local sendR = (fhOn and fh.right) or (hrp.CFrame * CFrame.new(1.05, 0.4, -1.0))
+	local sendL = (fhOn and fh.left) or (hrp.CFrame * CFrame.new(-1.05, 0.4, -1.0))
+	if tick() - (_G.CLL_VRHeadLast or 0) >= (fhOn and 0.02 or 0.05) and FxRemote then
+		_G.CLL_VRHeadLast = tick()
+		pcall(function()
+			FxRemote:FireServer("VR_UPDATE", {
+				VR_HEAD_CFRAME = headCF,
+				VR_ROOTPART_CFRAME = hrp.CFrame,
+				VR_RIGHT_ARM_CFRAME = sendR,
+				VR_LEFT_ARM_CFRAME = sendL,
+			})
+		end)
+	end
 	if headPart and headPart:IsA("BasePart") then
 		headPart.Anchored = false
 	end
@@ -4752,21 +4955,6 @@ RunService:BindToRenderStep("CLL_VR", Enum.RenderPriority.Last.Value, function(d
 		end)
 	end
 
-	if tick() - (vrLastUpdate or 0) >= 0.05 and FxRemote then
-		vrLastUpdate = tick()
-		local grace = (type(_G.CLL_VR_SPAWN_GRACE) == "number" and os.clock() < _G.CLL_VR_SPAWN_GRACE)
-		if not grace then
-			pcall(function()
-				local payload = {
-					VR_RIGHT_ARM_CFRAME = rightHand,
-					VR_LEFT_ARM_CFRAME = leftHand,
-					VR_HEAD_CFRAME = headCF,
-					VR_ROOTPART_CFRAME = hrp.CFrame,
-				}
-				FxRemote:FireServer("VR_UPDATE", payload)
-			end)
-		end
-	end
 	-- RMB fade also applied here; dedicated CLL_VRFade step is the one that wins.
 	if looking and not ST.LocalInvisEnabled then
 		pcall(vrApplyFade, char, true)
@@ -4783,13 +4971,18 @@ local vrFadeOn = false
 local vrFadeConn = nil
 local function vrApplyFade(char, on)
 	if not char then return end
-	local mod = on and 1 or 0
+	local mod = on and 0.9 or 0
 	for _, p in ipairs(char:GetDescendants()) do
-		if p:IsA("BasePart") then
-			p.LocalTransparencyModifier = mod
-		elseif p:IsA("Decal") or p:IsA("Texture") then
-			p.LocalTransparencyModifier = mod
-		end
+		-- Decal/Texture have no LocalTransparencyModifier on some clients;
+		-- an unguarded write threw and aborted the whole fade.
+		pcall(function()
+			if p:IsA("BasePart") then
+				fadeWatchPart(p)
+				p.LocalTransparencyModifier = VR_FADE_KEEP[p.Name] and 0 or mod
+			elseif p:IsA("Decal") or p:IsA("Texture") then
+				p.Transparency = mod
+			end
+		end)
 	end
 	-- named limbs first (some games only touch these)
 	for _, n in ipairs({
@@ -4802,22 +4995,27 @@ local function vrApplyFade(char, on)
 	}) do
 		local p = char:FindFirstChild(n)
 		if p and p:IsA("BasePart") then
-			p.LocalTransparencyModifier = mod
+			fadeWatchPart(p)
+			p.LocalTransparencyModifier = VR_FADE_KEEP[p.Name] and 0 or mod
 		end
 	end
 end
 local function vrFadeStep()
 	if ST.isUnloaded then return end
+	fadeWatchCleanup()
 	local char = LocalPlayer.Character
+	-- Always while VR is on: if it only ran on RMB it could be missed.
 	local hold = ST.VREnabled and char
-		and UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
-	-- LocalInvis already hides the real body; still fade when not invis
-	if hold and not ST.LocalInvisEnabled then
-		vrApplyFade(char, true)
+	if hold then
+		if not ST.LocalInvisEnabled then
+			vrApplyFade(char, true)
+			pcall(F.CLL_EnforceFade, char, true)
+		end
 		pcall(F.vrHideHeadAccessories, char, true)
 		vrFadeOn = true
 	elseif vrFadeOn then
 		vrApplyFade(char, false)
+		pcall(F.CLL_EnforceFade, char, false)
 		pcall(F.vrHideHeadAccessories, char, false)
 		vrFadeOn = false
 	end
@@ -4825,6 +5023,7 @@ end
 local function vrInstallFade()
 	pcall(function()
 		RunService:UnbindFromRenderStep("CLL_VRFade")
+		RunService:UnbindFromRenderStep("CLL_VRFadeLate")
 	end)
 	if vrFadeConn then
 		pcall(function() vrFadeConn:Disconnect() end)
@@ -4841,10 +5040,30 @@ local function vrInstallFade()
 	-- PreRender is the last pre-frame signal on modern clients
 	local ev = RunService:FindFirstChild("PreRender") and RunService.PreRender or RunService.RenderStepped
 	vrFadeConn = ev:Connect(vrFadeStep)
+	pcall(function()
+		RunService:BindToRenderStep("CLL_VRFadeLate", (Enum.RenderPriority.Last.Value or 2000) + 2000, vrFadeStep)
+	end)
+	task.defer(forceFadePulse)
 end
 vrInstallFade()
+-- fallback: some clients reset modifiers after PreRender
+task.spawn(function()
+	local pulseT = 0
+	while not ST.isUnloaded do
+		task.wait(0.02)
+		if ST.VREnabled then
+			pcall(vrFadeStep)
+			pulseT += 1
+			if pulseT >= 25 then pulseT = 0; pcall(forceFadePulse) end
+		end
+	end
+end)
+UIS.InputChanged:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseWheel then task.defer(forceFadePulse) end
+end)
 LocalPlayer.CharacterAdded:Connect(function()
 	-- game PlayerModule re-hooks transparency after spawn — rebind after it
+	task.defer(hookFadeCamera)
 	task.defer(vrInstallFade)
 	task.delay(0.5, vrInstallFade)
 end)
@@ -6067,6 +6286,44 @@ end
 
 
 
+function F.KillCursorWings()
+	if not ST.KillCursorWingsEnabled then return end
+	local m = LocalPlayer:GetMouse()
+	if not m then return end
+	local x, y = m.X, m.Y + 36
+	local col = Theme.Accent or Color3.fromRGB(55, 120, 255)
+	local roots = {}
+	for _, side in ipairs({ -1, 1 }) do
+		local root = new("Frame", {
+			Size = UDim2.fromOffset(24, 18), AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromOffset(x + side * 30, y), BackgroundTransparency = 1, Parent = gui,
+		})
+		for i = 1, 2 do
+			local line = new("Frame", {
+				Size = UDim2.fromOffset(14, 3), AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.fromOffset(12, i == 1 and 4 or 14),
+				Rotation = side * (i == 1 and 40 or -40),
+				BackgroundColor3 = col, BorderSizePixel = 0, Parent = root,
+			})
+			line.BackgroundTransparency = 0
+			pcall(function()
+				TweenService:Create(line, TweenInfo.new(0.5, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundTransparency = 1 }):Play()
+			end)
+		end
+		roots[#roots + 1] = { r = root, s = side }
+	end
+	for _, e in ipairs(roots) do
+		pcall(function()
+			TweenService:Create(e.r, TweenInfo.new(0.5, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+				Position = UDim2.fromOffset(x + e.s * 95, y),
+			}):Play()
+		end)
+	end
+	task.delay(0.55, function()
+		for _, e in ipairs(roots) do pcall(function() e.r:Destroy() end) end
+	end)
+end
+
 onVictimDied = function(char)
 	-- stable path from v12.36–12.54: flag + immediate play (no Done gate inside play)
 	if not char or char == LocalPlayer.Character then return end
@@ -6081,6 +6338,7 @@ onVictimDied = function(char)
 		if h then pos = h.Position end
 	end)
 	char:SetAttribute("CLL_HL_Done", true)
+	pcall(F.KillCursorWings)
 	pcall(playKillHighlight, char, pos)
 	-- light retry if world FX root missing (new multi-FX path only)
 	task.delay(0.12, function()
@@ -6548,10 +6806,25 @@ do
 		local old
 		local ok = pcall(function()
 			old = hookfunction(fn, function(...)
-				local a1, a2 = ...
+				local a1, a2, a3 = ...
+				local varargs = { ... }
 				if not ST.isUnloaded and (ST.AntiCamShakeEnabled or ST.NoRecoilEnabled)
 					and a1 == "Fx" and shouldBlockFx(a2) then
-					return
+					-- Camera-only Fx (Camera Shake / Fov / Shove) carry no Instance,
+					-- so they are safe to swallow. Events that reference another player's
+					-- model/tool must pass through: dropping those broke their Gun Base
+					-- with "attempt to index nil with GetAttribute".
+					local foreign = false
+					pcall(function()
+						local args = varargs
+						for i = 3, #args do
+							if typeof(args[i]) == "Instance" then
+								local m = args[i]:FindFirstAncestorOfClass("Model")
+								if m and m ~= LocalPlayer.Character then foreign = true end
+							end
+						end
+					end)
+					if not foreign then return end
 				end
 				return old(...)
 			end)
@@ -6753,8 +7026,8 @@ _G.CLL_IsSeated = CLL_IsSeated
 -- Dump: VehicleCamera arms when CameraSubject is VehicleSeat (Custom/Follow).
 -- Force subject back to Humanoid while seated → ClassicCamera, no body-yaw follow.
 -- No Scriptable lock, no custom mouse cam.
-RunService:BindToRenderStep("CLL_FreeSeatCam", Enum.RenderPriority.Camera.Value + 5, function()
-	if ST.isUnloaded or ST.VREnabled or ST.LocalInvisEnabled then return end
+RunService:BindToRenderStep("CLL_FreeSeatCam", (Enum.RenderPriority.Last.Value or 2000) + 600, function()
+	if ST.isUnloaded or ST.LocalInvisEnabled then return end
 	if not F.CLL_IsSeated() then return end
 	local cam = workspace.CurrentCamera
 	local char = LocalPlayer.Character
@@ -6764,11 +7037,38 @@ RunService:BindToRenderStep("CLL_FreeSeatCam", Enum.RenderPriority.Camera.Value 
 	if sub and (sub:IsA("VehicleSeat") or sub:IsA("Seat")) then
 		pcall(function() cam.CameraSubject = hum end)
 	end
-	-- Follow also triggers VehicleCamera path in CameraModule
-	if cam.CameraType == Enum.CameraType.Follow then
+	-- VehicleCamera can re-bind the subject after us; force it every frame, late.
+	pcall(function() cam.CameraSubject = hum end)
+	if cam.CameraType ~= Enum.CameraType.Custom then
 		pcall(function() cam.CameraType = Enum.CameraType.Custom end)
 	end
 end)
+
+
+-- Normal (non-VR) vehicle camera: game re-binds CameraSubject/CameraType in its
+-- own camera step. Watch the properties so we win regardless of frame order.
+do
+	local watchConn, watchTypeConn = nil, nil
+	local function applyFreeSeat()
+		if ST.isUnloaded or ST.LocalInvisEnabled or not F.CLL_IsSeated() then return end
+		local cam = workspace.CurrentCamera
+		local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+		if not cam or not hum then return end
+		if cam.CameraSubject ~= hum then pcall(function() cam.CameraSubject = hum end) end
+		if cam.CameraType ~= Enum.CameraType.Custom then pcall(function() cam.CameraType = Enum.CameraType.Custom end) end
+	end
+	local function bindWatch()
+		if watchConn then watchConn:Disconnect() end
+		if watchTypeConn then watchTypeConn:Disconnect() end
+		local cam = workspace.CurrentCamera
+		if not cam then return end
+		watchConn = cam:GetPropertyChangedSignal("CameraSubject"):Connect(function() task.defer(applyFreeSeat) end)
+		watchTypeConn = cam:GetPropertyChangedSignal("CameraType"):Connect(function() task.defer(applyFreeSeat) end)
+	end
+	bindWatch()
+	workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(bindWatch)
+	LocalPlayer.CharacterAdded:Connect(function() task.defer(bindWatch) end)
+end
 
 -- vehicle cam: free. AntiShake skips when seated / Follow.
 RunService:BindToRenderStep("CLL_AntiShake", Enum.RenderPriority.Camera.Value + 10, function()
@@ -6894,6 +7194,7 @@ function F.repaintThemeTree(root)
 	pcall(function()
 		local function walk(o)
 			if not o then return end
+			if o:GetAttribute("NoTheme") then return end
 			local role = o:GetAttribute("CLL_ThemeRole")
 			if o:IsA("TextLabel") or o:IsA("TextButton") or o:IsA("TextBox") then
 				if role == "dim" or (not role and o.TextSize and o.TextSize <= 12) then
@@ -7020,6 +7321,56 @@ function tween(o, t, p)
 end
 function spaced(t) return (t:upper():gsub("(.)", "%1 "):gsub(" $", "")) end
 
+local CLL_IconB64 = {
+	combat = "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",
+	movement = "iVBORw0KGgoAAAANSUhEUgAAAFAAAABQCAYAAACOEfKtAAACfklEQVR42u2boa4TQRSGd9uSACkKAwkIJBaBwePxeB7gPgCKIHgArucazM01hGAwBIklKAQCEDWQELi32/thziSbsm262znZM+T/k81s0+ZPz8nM+WZndqpKkiRJkiRJkiRJkiRJKlxADdSl+EZL3LT1eZojYC/fyIm8BMxL8Y3S8ybADHgKfAG+AofA3L6ro/hGTODU2if8q5f23SyKb7jeZ+1l4DvQ2HUOnFqwB32D9fKNnMA5sABWFiTWNnZ/v92rxvKNPoQPLaiz1lBLgS+AW/a7yZi+kSEyB95bgE0r2HT/Abi46zTEyzdqEifWXjdSpl6StLT2RZ+65eUbfSjfWyv668Ee9Eyii2/UJM6sfbQWXCr+y4FQcfGNnsTnHcHuAxUX37DPxHa9ywyV7L6CiqAiqAgqgoqgIqgIKoJKSKjMxvQVVASV3fc+vHxLgMq3LcX/qOf80MU3OlTuAj86lu1X1mtuDFzJzurbpbFrANYuqqpaVVVVb/iPF4L4htwGuAJ82jLUXvfsfS6+EZOXiHncUexTwJ+tltW7BOrlG3ka83jDnK0BfgN3Bk5jsvpGTd6DVpBdTw0PB06ks/pGpe5t4OcaHdtBPhv4KJfVNzI0Pm6Z5L5JQfbcO87qWwI0lhuK+9U9obG37/8AjemYvoKGoCFoCBqChqAhaAgagkb/U0S2VJ4bGtl9I+9xnGSGRnbfEs6JnGWChotv9HMiqw0rwH2h4eJbwjmRplXkT4cWdy/fUs6JnLco+XZocffyjX5O5Aj4BfwBXgHXhhZ3L98SEnozvT7RHo5RfcP1xNwnzL18Q7+24TG0vHwlSZIkSZIkSZIkSZKkUvQX+Ov4lyLpvzIAAAAASUVORK5CYII=",
+	visual = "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",
+	radar = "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",
+	sweep = "iVBORw0KGgoAAAANSUhEUgAAAFAAAABQCAYAAACOEfKtAAACXklEQVR42u2aTW4TQRCFX/X02AEnKAErXIAb5BxInItzcAPWrDhHxAnIxqyAzGNTDaVWjxlLlpMZv08q9Ywtz8/zq6r2tAEhhBBCCCGEEEIIIYQQIkIykeyOfVw7F/H8XpO/9NvMeIxjpzMQz1y8EhnAhb8uASeIF92XgoibY4i4dAfW4kURVwA2EnBa3SvRhYC78KUEbIsXBSyiRTGzv39NMkvAdt2rhSv7OWz3ALYScL943Uhkf/8VyatwjLN1YNojWA5jHR2AW5J26PwwLbDutYQr0XvkMP51IYCbQ12YFyReq761HJhGGksH4C2Ah0NcmBdU9+o0/Z+g5TNxqnND8srMdmchoIvXNepZq8alhgtT2DcAa3fhbmo9zAtoGrlR08p+K31bc8LYuW9J3k9N4zxj93WhKYw1h33pm0ZEvAZwOdWFecZNI/vv2T6M/R4BU6Np1A8ZShpvAewW6UCveyuPdRhrAbuGgHXNq8ci4BsA32YvYHggENNoDeAixLpyYCt1a/e1nFfmxCsAWz/3fJsIyWRmw57O24/UwDzivNQQrXlqAGszG6ZMqJ+tgH4Dd+6w7y7QpccLd9+q8YuiNcerXVY/pUa1/Y7kg5l9LV/asZYATpW2IPmR/xh4OuK5PpHsyzXNSbw7v4FHj1MzkPzl2x/CtOnZp7CFRgEAQzWekseyADWrFUxfv82ePk/NF5IbvyabxbpwLNgk3wN4feJrLc3iB4DPZvZzVk3kmU7c5/fPhOrx/JNcAoBBzhNCCCGEEEIIIYQQQgghhBBCCCGEEEIIIYQQYlb8AVTSXUllWvRBAAAAAElFTkSuQmCC",
+	fps = "iVBORw0KGgoAAAANSUhEUgAAAFAAAABQCAYAAACOEfKtAAAIIUlEQVR42u1bWYxUVRA9t7tndDAOCY4yE5W4ADO4RGSLxg0X1ABqiPJjXBIw0UiIQX80aPwxfhjjkpBoNCYmRD8MRP0YFz7QcSMGVDQI4gYCimgAGXEZpvsdP6yrZeW+nu55r/s1+Cp5eW96bvetOlW3qm7dekBOOeWUU0455ZRTTjnlVDe5VmSKZJAv5xxzAMNgFYQXAqBzLko69ogGkGRBgIiqgDVWxkDAOhCyQAG1WO23jhgASRZlKVbUZ+MBTAMwFcCZAE4BcJxcJRkWAdgLYB+AnQA2A/gEwMfOuZ1GMU7//hEBoAD3z3IjeSqA6wDMBzADwNhR/vTvAD4G8DqAV5xzm/WczQSyYf7NW538PYfkSyQP8r9UITksV1muirn853qcpkMk+0ku0BYpVnlYgqeBu4zkGiOwByEyAFYYT3ZcpEDVtM4AWTrcwCvJvYfk8wYAC1ocDZLcJ9cvVcZZMLVlvkqy1ys0Lj1qGR8oDDrnXERyIYAnAfRIEKCPljJcL60tAD4E8BGArQB2ScA4JP8vSVDpBjBZgs75EnSKKtDoOfzzIIB7nXNP+WWddepTLTXxfu8xYyFUFuJpK8kHSU7Vy73OOaeQvIfkJ8bKvRvQ860keYzmtRXBG0PyNcV8SJB1JG8gebT1mSRLci+IIvRVUGNKdn6SVxk/W1aK80pcT7Lb+uhWAu8tFRGt1e0gucj6Sg/WaOcOgLmA5CZljZHh6fOWAVFZxzEx4EVq+XTp1CZth+4tV547jBupGHeyiWRPpstZAVEg+boBr6LuS5qZTpj0aaFEc72kPYgbRfGFRkTnelKVx2PA+43klY1MIUZQbps8zyT5owHR87oqkzzRa1n8jY20kew0ZsuYtqzLYSQnKRArBsS7muoP/faI5Akkf1JpQ6Qi7xUZguf94FiSS0neR7KLZJ8otqIUXSY5RHJK0/yhsr6Vxvr8/c4WAO94kp+pILJbPrva8OqX9EBTrFCBd5FhwN9fzGrvqVZGB8l3hZ8hkn/I8woZ92hMULmx4SAqDb9tkuWI5A+ybJpeAdFVH5KrjI/z92eEtzaJwJb/L0m2+9SskdY32zhjr8lbsrA+EdhnBCtiMoKDJM/xwGQigwJwdaActaFRCXINfPl05f4AeDYjKCg5XlXgeTnWNySYqKU7geTvJorR194ysD4P3uKYwkVEcp7JW4ui7Okmg/DWOCt1X6gmX2ZqcCT5rfgV1+Rk2fM0zwCmgVwcygiUQbynrNB/58nUjUFNuDZQBX6w2danwJslSzQKJMj3x6VTUsRwJG8NVI62qmXuUsvqJY/61ew4IpJnNXNTroSbKPldaHexQgM1CpnOTk0mxfDcQMEyXW3VvhK6SG4ZYX9bNaCZVWWX8R21rqpCHWX/qap07kvi7zvnKiRLjW670KUqAC8D6ANQlrJ9GUAbgPcA3CxjOQJPXvYBdXjvaVqtfNVjomcEPtvQpHrjP2ctAFYCuBDAsJyVVOT+BYAFzrk/5PB+pHMPGhmcMpY+ZSyp+cD3Aw738rRDvk+M9fJTbiIuUd5NcmI9vCiL7lPR27uDbSpQuVTKQuLv7PlGqlWMQBmqk+Q4eV5eJVGeVW8moAzjOHVs6hWyX83r0rC+Tild6UkGSZ6QVgBRc5VILiH5jtTwflZ718pIifIo5/smUBw5vRbjqHXSkjhpTcP499w2cYCQs+RuAKsAXGCGdInPKijfVARwm3Oun2Sbc254NHM758okrRzFgLyJAKSJUtbppmF5R0l0PU8UUzTtbf65Iv97wDn3XBLwRmgwYNoARgEtpRE8imIFixV47TECevDWOOcekmVbTiHPLdYgb6I05gCA/UYznfi73SJpi4hn9Ca1NEeylAkk2wXQpBSSYzAgb/0AOudI0klCui8gdHcSAOW3I5LHApgo/BRqALAXwMnCl0u4bLsERE2DcqVigX7M9oB5T0qpSakwCndQTMnvnWoakgBgl3PukDKeVLZyWwL/m55Ign8t/ACAbWabWC2Y7Qawox5nX0Wuc013F/B3h1hNSirUGEAAYKOa2H/vAomilQS5oGdytfxuNb9Wkfn7nXN/JtyDe0VdElhFGxuxiT9RnXDprc+kJLsR1XnVqXY7Q+b8NlI7kL0kT/bfS5g6jZUGTtvLMyPVLaoC8YNA6efupAVV9ftT5HQsjvaQvDjp9lEVVK8P7O+3S4RPr0SnNtbLAyX9TWk06CgQx5F8hORXYnVlEeppkhPSsAw11xvGICKSzzaypD9ZhIpMGf3yNAXzpXiSp0lfy9GhMQkO4B3J3hhZLm3IAbsC8c1AQ/fatCbV57xx/X8pVdifDzSpf667Y9Ggs4hrY9o6rklTcyq4pNa/p2Q41/g978+XNvSATAn0kenGiiSCtmdxuD4KXz4QaO3YJQ2XjTueVRqcH2OFT2TVmVXHIfyymOaiJU05nlUg9scwcn2rgajAO8+0pHjeP5Wg1fh2X+VkT5NyetlEsoMkZ7bKqwQq+PWS/N4cB3iln9/sLlVvhbcHelJ8N9SirF9qUeAtMgfomueHM1G2csgvGIZ8ZPuT5IlZgajAO0l4Cbmbgay6yvRrDmOkvS3U1Dgnq6WsVskcw9OwevFnfJI9dZpa7iH5ndHyfmnBcFmkNepQvkt40bztIXlGS7w3pzQ9Q44fh0h+TXJuC/nAucLTkPA4s6XeI1aMFmW/3NGshqM6Slcdwluxpd/YTGvTf7jw1pAXrmvojMrKEluSt5xyyimnnHLKKaeccsopp5xyyul/RH8Bp9egQRBB3wIAAAAASUVORK5CYII=",
+	ping = "iVBORw0KGgoAAAANSUhEUgAAAFAAAABQCAYAAACOEfKtAAACKklEQVR42u2cwU4UQRRFzys6GEM0sED2/gh8BX6AifovrvkAExeEFVs27GFB2LDiHzBq1AQzc11YJMYwZGzG7q6qe5NZTDJ5mZx5r6vqzEyD4ziO4zj9IylMoR+49NfzNVPp0XWSNvt2Y7QKLyIkaQ94A+wAn4CPEXEsKUXE3G32wNhK2pV0JelS0rmkC0nXkvbvG+9FSW0yVALeAj+Br8AM+AF8Bl5L2oiI+TLjnFocXWADeAHcAl2+lK1loJvA9rKXuNTwNM/vARSA8gOP8AALaMsAMUADNEADNAIDNEADbNjlpdKlQD6ajebyUsFn2vmfLi8iZmN0Y1eDy5M0msvrShvbrJl2gQN+25NbYAt4L2k9Io6GhJhadnlNAfwfLq/lVXglLq9lgOGNtE8ijgEaoAEaoAE65QKs4Xd5qWWXVyTAKbk8StNZU3N5RQGcossrbYQn5/KKAThVl1fqKjwZl1cqwPBG2jFAAzRAA3QM0ADLBej/2PYEWJPLGxxgbS6PIXVWjS5vMIC1urwhR7hKlzcIwJpd3hircFUubwyA3vv5JGKABmiAjgEaoAG2CXAVm+WaavwTwMiv14I3Eo3VWA5gVlgBfMvioMtHurujXQK+AzeLPtmaavTtwBQRM+AD8Ax4kot3WSIcRsSXrLPUQI3+34FIeiXpRNKZpFNJ7ySlZe63V1ONx0J8KumlpOct11jVjVtTyzXiEZ0YgPpeJ2qq4ThOsfkFJ8VxZy0pyd4AAAAASUVORK5CYII=",
+}
+
+-- base64 -> строка байт
+local B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+local B64Lookup = {}
+for i = 1, 64 do B64Lookup[B64:byte(i)] = i - 1 end
+local function CLL_b64decode(data)
+	local out = {}
+	for i = 1, #data, 4 do
+		local a, b, c, d = data:byte(i, i + 3)
+		local n = (B64Lookup[a] or 0) * 262144 + (B64Lookup[b] or 0) * 4096 + (B64Lookup[c] or 0) * 64 + (B64Lookup[d] or 0)
+		local b1, b2, b3 = math.floor(n / 65536) % 256, math.floor(n / 256) % 256, n % 256
+		if c == 61 then
+			out[#out + 1] = string.char(b1)
+		elseif d == 61 then
+			out[#out + 1] = string.char(b1, b2)
+		else
+			out[#out + 1] = string.char(b1, b2, b3)
+		end
+	end
+	return table.concat(out)
+end
+
+-- PNG-иконки через getcustomasset (если инжектор поддерживает), иначе рисуем фреймами
+local CLL_IconAssets = {}
+do
+	local wf = writefile
+	local gca = getcustomasset or getsynasset
+	if wf and gca then
+		for name, data in pairs(CLL_IconB64) do
+			local okI, asset = pcall(function()
+				local path = "cll_icon_" .. name .. ".png"
+				wf(path, CLL_b64decode(data))
+				return gca(path)
+			end)
+			if okI and asset then CLL_IconAssets[name] = asset end
+		end
+	end
+end
+
+
+
 local gui = new("ScreenGui", { Name = "CLL", ResetOnSpawn = false, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, IgnoreGuiInset = true })
 gui.Parent = (gethui and gethui()) or game:GetService("CoreGui")
 
@@ -7098,9 +7449,53 @@ menuBgFill.BackgroundTransparency = ST.MenuBgColorEnabled and 0 or 1
 menuBgFill.ZIndex = 0
 menuBgFill.Parent = window
 local menuBgCorner = Instance.new("UICorner")
-menuBgCorner.CornerRadius = UDim.new(0, 18)
+menuBgCorner.CornerRadius = UDim.new(0, math.clamp(tonumber(ST.MenuCornerRadius) or 18, 0, 32))
 menuBgCorner.Parent = menuBgFill
 UIRefs.menuBgFill = menuBgFill
+UIRefs.menuBgCorner = menuBgCorner
+pcall(function()
+	for _, c in ipairs(window:GetChildren()) do
+		if c:IsA("UICorner") then
+			UIRefs.windowCorner = c
+			c.CornerRadius = UDim.new(0, math.clamp(tonumber(ST.MenuCornerRadius) or 18, 0, 32))
+			break
+		end
+	end
+end)
+function F.applyMenuCornerRadius(r)
+	r = math.clamp(tonumber(r) or 18, 0, 32)
+	ST.MenuCornerRadius = r
+	pcall(function()
+		local function applyTo(inst, rr)
+			if not inst then return end
+			for _, c in ipairs(inst:GetChildren()) do
+				if c:IsA("UICorner") then c.CornerRadius = UDim.new(0, rr) end
+			end
+		end
+		applyTo(UIRefs.window, r)
+		applyTo(UIRefs.menuBgFill, r)
+		applyTo(UIRefs.sidebar, r)
+		-- Apply to panels, function rows, toggles and sliders too. Small icon
+		-- frames are skipped so the 22px icon kit keeps its own shape.
+		local root = UIRefs.window
+		if root then
+			for _, o in ipairs(root:GetDescendants()) do
+				if o:IsA("GuiObject") then
+					local sz = o.AbsoluteSize
+					local psz = o.Parent and o.Parent.AbsoluteSize or Vector2.new(0, 0)
+					-- skip children of the small 22px icon kit; everything else
+					-- (including slider tracks/knobs) follows the corner setting
+					local inIcon = psz.X > 0 and psz.X <= 30 and psz.Y > 0 and psz.Y <= 30
+					if sz.X > 0 and sz.Y > 0 and not inIcon then
+						local rr = math.min(r, math.floor(math.min(sz.X, sz.Y) / 2))
+						applyTo(o, rr)
+					end
+				end
+			end
+		end
+	end)
+end
+task.defer(function() pcall(F.applyMenuCornerRadius, ST.MenuCornerRadius or 18) end)
 
 local menuOrbFolder = Instance.new("Frame")
 menuOrbFolder.Name = "CLL_MenuOrb"
@@ -7164,8 +7559,10 @@ end
 function F.ensureStrokeGradient(stroke)
 	if not stroke or not stroke:IsA("UIStroke") then return end
 	local old = stroke:FindFirstChild("CLL_StrokeGrad")
-	if old then old:Destroy() end
+	-- Disabled must be handled FIRST: an existing gradient used to short-circuit
+	-- the check, so turning the setting off never actually removed it.
 	if not ST.MenuFrameStrokeGradEnabled then
+		if old then old:Destroy() end
 		_strokeGradList[stroke] = nil
 		pcall(function()
 			if stroke.Name == "CLL_TabIndStroke" then
@@ -7175,6 +7572,25 @@ function F.ensureStrokeGradient(stroke)
 				stroke.Color = Theme.Stroke
 				stroke.Transparency = 0
 			end
+		end)
+		return
+	end
+	-- Keep the existing gradient (re-creating it on every repaint made it flicker)
+	-- but refresh palette/strength so colour settings actually take effect.
+	if old and old:IsA("UIGradient") then
+		_strokeGradList[stroke] = old
+		pcall(function()
+			local c1, mid, c2 = F.strokeLiquidColors()
+			old.Color = ColorSequence.new({
+				ColorSequenceKeypoint.new(0, c1),
+				ColorSequenceKeypoint.new(0.25, mid),
+				ColorSequenceKeypoint.new(0.5, c2),
+				ColorSequenceKeypoint.new(0.75, mid),
+				ColorSequenceKeypoint.new(1, c1),
+			})
+			old.Rotation = tonumber(ST.MenuFrameStrokeGradRotation) or 45
+			stroke.Color = Color3.new(1, 1, 1)
+			stroke.Transparency = math.clamp(1 - (tonumber(ST.MenuFrameStrokeGradStrength) or 0.85), 0, 0.55)
 		end)
 		return
 	end
@@ -7212,18 +7628,10 @@ function F.ensureStrokeLiquidAnim()
 		local spd = math.clamp(tonumber(ST.MenuFrameStrokeLiquidSpeed) or 0.55, 0, 3)
 		if spd <= 0 then return end
 		local t = os.clock() * spd
-		local off = (t % 2) - 1 -- -1..1 loop
+		local off = math.sin(t * math.pi) * 0.9 -- smooth seamless loop (no sawtooth jump)
 		local baseRot = tonumber(ST.MenuFrameStrokeGradRotation) or 45
 		-- gentle rotation breathe
 		local rot = baseRot + math.sin(t * 0.7) * 12
-		local c1, mid, c2 = F.strokeLiquidColors()
-		local seq = ColorSequence.new({
-			ColorSequenceKeypoint.new(0, c1),
-			ColorSequenceKeypoint.new(0.25, mid),
-			ColorSequenceKeypoint.new(0.5, c2),
-			ColorSequenceKeypoint.new(0.75, mid),
-			ColorSequenceKeypoint.new(1, c1),
-		})
 		for stroke, g in pairs(_strokeGradList) do
 			if not stroke or not stroke.Parent or not g or not g.Parent then
 				_strokeGradList[stroke] = nil
@@ -7231,7 +7639,6 @@ function F.ensureStrokeLiquidAnim()
 				pcall(function()
 					g.Offset = Vector2.new(off, 0)
 					g.Rotation = rot
-					g.Color = seq
 				end)
 			end
 		end
@@ -7259,6 +7666,14 @@ function applyMenuFrameStrokeGradients()
 					skip = true
 				end
 			end
+			-- never liquid-stroke buttons, inputs, function/keybind/config lists
+			if par and (par:IsA("TextButton") or par:IsA("TextBox")) then skip = true end
+			pcall(function()
+				for _, pn in ipairs({ "Effects", "Keybinds", "Settings" }) do
+					local pg = pages and pages[pn]
+					if pg and (d:IsDescendantOf(pg) or par == pg) then skip = true end
+				end
+			end)
 			-- tiny icon rings (22px kit)
 			if par and par:IsA("Frame") then
 				local sz = par.AbsoluteSize
@@ -7504,7 +7919,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v13.43", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v14.06", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(178, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -7614,7 +8029,7 @@ function showHeaderToast(title, body, kind, dur)
 	bLbl.Position = UDim2.fromOffset(14, 24)
 	bLbl.Parent = card
 	local tiIn = TweenInfo.new(0.28, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-	TweenService:Create(card, tiIn, { BackgroundTransparency = 0.08, Size = UDim2.fromOffset(268, 44) }):Play()
+	TweenService:Create(card, tiIn, { BackgroundTransparency = ST.WatermarkTransparency or 0.3, Size = UDim2.fromOffset(268, 44) }):Play()
 	TweenService:Create(stroke, tiIn, { Transparency = 0.25 }):Play()
 	TweenService:Create(bar, tiIn, { BackgroundTransparency = 0 }):Play()
 	TweenService:Create(tLbl, tiIn, { TextTransparency = 0 }):Play()
@@ -7667,10 +8082,18 @@ local IconBuilders = {
 	Keybinds = function(k) k.ring(18, 18, 11, 11, 2); k.bar(2, 10, 9, 11, 20); k.bar(2, 10, 13, 11, -20); k.bar(5, 1.5, 11, 12, 0) end,
 	Settings = function(k) local g = k.group(); for _, r in ipairs({{ 5, 8, { 3, 2 }, { 16, 8 } }, { 11, 15, { 6.5, 9 }, nil }, { 17, 11, { 4.5, 5 }, { 17.5, 5 } }}) do local y, kx, l, rt = r[1], r[2], r[3], r[4]; if l then k.bar(l[2], 2, l[1], y, 0, g) end; if rt then k.bar(rt[2], 2, rt[1], y, 0, g) end; k.disc(5, kx, y, g) end; return g end,
 	VR = function(k) k.ring(16, 10, 11, 11, 1.5); k.disc(6, 7, 11); k.disc(6, 15, 11); k.bar(2, 4, 11, 5, 0) end,
+	Spectate = function(k)
+		-- binoculars: watch / observe another player
+		k.ring(9, 11, 7.5, 11, 1.5)
+		k.ring(9, 11, 14.5, 11, 1.5)
+		k.disc(4, 7.5, 11)
+		k.disc(4, 14.5, 11)
+		k.bar(3, 2, 11, 11, 0)
+	end,
 	Profile = function(k) k.ring(18, 18, 11, 11, 2); k.bar(2, 10, 9, 11, 20); k.bar(2, 10, 13, 11, -20); k.bar(5, 1.5, 11, 12, 0) end,
 }
 
-local TAB_ORDER = { "Combat", "Movement", "Visual", "Effects", "Target", "Keybinds", "VR", "Settings" }
+local TAB_ORDER = { "Combat", "Movement", "Visual", "Effects", "Target", "Keybinds", "VR", "Spectate", "Settings" }
 local sidebar = new("Frame", { Name = "Sidebar", Size = UDim2.fromOffset(150, DESIGN_H - 62), Position = UDim2.fromOffset(0, 62), BackgroundColor3 = Theme.Panel, ZIndex = 5, Parent = window }, { corner(16), stroke() })
 UIRefs.sidebar = sidebar
 local pages, tabs = {}, {}
@@ -7873,10 +8296,20 @@ end
 
 for idx, name in ipairs(TAB_ORDER) do
 	local btn = new("TextButton", { Name = name, Text = "", AutoButtonColor = false, Size = UDim2.new(1, -16, 0, 34), Position = UDim2.fromOffset(8, 8 + (idx - 1) * 38), BackgroundColor3 = Theme.TabOn, BackgroundTransparency = 1, ZIndex = 2, Parent = sidebar }, { corner(10) })
-	local iconFrame = new("Frame", { Size = UDim2.fromOffset(22, 22), AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 10, 0.5, 0), BackgroundTransparency = 1, Parent = btn })
-	local setColor = makeIcon(iconFrame, IconBuilders[name] or IconBuilders.Settings)
+	local iconFrame = new("Frame", { Size = UDim2.fromOffset(24, 24), AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 10, 0.5, 0), BackgroundTransparency = 1, Parent = btn })
+	local iconMap = { Combat = "combat", Movement = "movement", Visual = "visual", Target = "radar" }
+	local iconAsset = CLL_IconAssets[iconMap[name]]
+	local setColor
+	if iconAsset then
+		local sz = (name == "Target") and 26 or 22
+		local img = new("ImageLabel", { Image = iconAsset, Size = UDim2.fromOffset(sz, sz), AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.fromOffset(10, 17), BackgroundTransparency = 1, ImageColor3 = Theme.Dim, Parent = btn })
+		setColor = function(c) img.ImageColor3 = c end
+	else
+		setColor = makeIcon(iconFrame, IconBuilders[name] or IconBuilders.Settings)
+	end
+	local labelX = (name == "Target" and iconAsset) and 44 or 40
 	local tabKey = "tab_" .. name
-	local lbl = label({ Text = F.Lt(tabKey, name), Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.new(1, -48, 1, 0), Position = UDim2.fromOffset(36, 0), Parent = btn, LangKey = tabKey })
+	local lbl = label({ Text = F.Lt(tabKey, name), Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.new(1, -48, 1, 0), Position = UDim2.fromOffset(labelX, 0), Parent = btn, LangKey = tabKey })
 	tabs[name] = { btn = btn, setColor = setColor, lbl = lbl }
 	pages[name] = new("CanvasGroup", { Name = name, Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, GroupTransparency = 1, Visible = false, Parent = contentFrame })
 	local tabName = name
@@ -7996,7 +8429,7 @@ function slider(parent, cy, text, min, max, default, step, cb, getValue, desc)
 	end
 	local track = new("Frame", { Size = UDim2.new(1, -PAD * 2, 0, 5), Position = UDim2.fromOffset(PAD, trackY), BackgroundColor3 = Theme.Off, BorderSizePixel = 0, Parent = parent }, { corner(3) })
 	local fill = new("Frame", { Size = UDim2.fromScale(0, 1), BackgroundColor3 = Theme.Accent, BorderSizePixel = 0, Parent = track }, { corner(3) })
-	local knob = new("Frame", { Size = UDim2.fromOffset(14, 14), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0, 0.5), BackgroundColor3 = Theme.Knob, Parent = track }, { corner(7) })
+	local knob = new("Frame", { Size = UDim2.fromOffset(10, 10), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0, 0.5), BackgroundColor3 = Theme.Knob, Parent = track }, { corner(5) })
 	local hit = new("TextButton", { Text = "", BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 22), Position = UDim2.fromScale(0, 0.5), AnchorPoint = Vector2.new(0, 0.5), Parent = track })
 	local lastV = nil
 	local function apply(a, fire)
@@ -8088,7 +8521,7 @@ function detailSlider(parent, order, text, min, max, default, step, cb)
 	local valueLbl = label({ Text = tostring(default), TextSize = 13, TextXAlignment = Enum.TextXAlignment.Right, Size = UDim2.fromOffset(48, 18), Position = UDim2.new(1, -48, 0, 0), Parent = wrap })
 	local track = new("Frame", { Size = UDim2.new(1, 0, 0, 8), Position = UDim2.fromOffset(0, 28), BackgroundColor3 = Theme.Off, BorderSizePixel = 0, Parent = wrap }, { corner(4) })
 	local fill = new("Frame", { Size = UDim2.fromScale(0, 1), BackgroundColor3 = Theme.Accent, BorderSizePixel = 0, Parent = track }, { corner(4) })
-	local knob = new("Frame", { Size = UDim2.fromOffset(12, 12), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0, 0.5), BackgroundColor3 = Theme.Knob, Parent = track }, { corner(6) })
+	local knob = new("Frame", { Size = UDim2.fromOffset(9, 9), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0, 0.5), BackgroundColor3 = Theme.Knob, Parent = track }, { corner(5) })
 	local hit = new("TextButton", { Text = "", BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 20), Position = UDim2.fromScale(0, 0.5), AnchorPoint = Vector2.new(0, 0.5), Parent = track })
 	local function apply(a, fire)
 		a = math.clamp(a, 0, 1); fill.Size = UDim2.fromScale(a, 1); knob.Position = UDim2.fromScale(a, 0.5)
@@ -8432,6 +8865,259 @@ function F.applyDropkickBoost()
 	end)
 end
 
+-- Cursor dropkick: send the damage remote at whatever sits under the cursor,
+-- with NO local animation (works while VR state is active).
+function F.DropkickCursorFire()
+	-- Full packet sequence from the dump. The server validates against the
+	-- Dropkick start state, so the attribute is set for the short window only.
+	if not SwingRemote or not SwingRemote.Parent then
+		pcall(function()
+			local r = ReplicatedStorage:FindFirstChild("Remotes")
+			SwingRemote = r and (r:FindFirstChild("Swing") or r:FindFirstChild("swing"))
+		end)
+	end
+	if not SwingRemote then return end
+	local char = LocalPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not hum or hum.Health <= 0 then return end
+	local mouse = LocalPlayer:GetMouse()
+	local part, model = nil, nil
+	pcall(function()
+		local t = mouse and mouse.Target
+		if t then part = t; model = t:FindFirstAncestorOfClass("Model") or t.Parent end
+	end)
+	if not model or not model:FindFirstChildOfClass("Humanoid") then return end
+	if model == char then return end
+	local plr = Players:GetPlayerFromCharacter(model)
+	if plr and IsProtected and IsProtected(plr) then return end
+	if not part or not part:IsA("BasePart") then
+		part = model:FindFirstChild("HumanoidRootPart") or model:FindFirstChild("Torso") or model:FindFirstChild("Head")
+	end
+	if not part then return end
+	pcall(function() char:SetAttribute("Dropkick", true) end)
+	pcall(function() SwingRemote:FireServer("Dropkick", "Dropkick Start") end)
+	for _ = 1, 4 do
+		pcall(function() SwingRemote:FireServer("Dropkick", "Dropkick Hit", part) end)
+	end
+	pcall(function() SwingRemote:FireServer("Dropkick", "Dropkick Bump") end)
+	task.delay(0.4, function()
+		pcall(function() char:SetAttribute("Dropkick", nil) end)
+		pcall(function() SwingRemote:FireServer("Dropkick", "Dropkick Revert") end)
+	end)
+end
+
+function F.DropkickReal()
+	-- Full local dropkick: game state + burst + animation + hit packets.
+	if not SwingRemote or not SwingRemote.Parent then
+		pcall(function()
+			local r = ReplicatedStorage:FindFirstChild("Remotes")
+			SwingRemote = r and (r:FindFirstChild("Swing") or r:FindFirstChild("swing"))
+		end)
+	end
+	if not SwingRemote then return end
+	local char = LocalPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	if not hum or not root or hum.Health <= 0 then return end
+	if char:GetAttribute("Dropkick") then return end
+	pcall(function()
+		char:SetAttribute("Dropkick", true)
+		hum.PlatformStand = true
+		hum.WalkSpeed = 0
+		hum.JumpPower = 0
+	end)
+	pcall(function() SwingRemote:FireServer("Dropkick", "Dropkick Start") end)
+	pcall(function()
+		local bv = Instance.new("BodyVelocity")
+		bv.Name = "CLL_RealDropkVel"
+		bv.MaxForce = Vector3.new(1e5, 1e5, 1e5)
+		bv.Velocity = root.CFrame.LookVector * 55
+		bv.Parent = root
+		game:GetService("Debris"):AddItem(bv, 0.12)
+		local bg = Instance.new("BodyGyro")
+		bg.Name = "CLL_RealDropkGyro"
+		bg.CFrame = root.CFrame
+		bg.P = 5000
+		bg.MaxTorque = Vector3.new(1e5, 10000, 1e5)
+		bg.Parent = root
+		game:GetService("Debris"):AddItem(bg, 0.4)
+	end)
+	pcall(function()
+		local anim
+		for _, o in ipairs(char:GetDescendants()) do
+			if o:IsA("Animation") and tostring(o.Name):lower():find("dropkick start", 1, true) then anim = o break end
+		end
+		if anim then
+			local tr = hum:LoadAnimation(anim)
+			tr.Priority = Enum.AnimationPriority.Action
+			tr:Play()
+		end
+	end)
+	local hitSet, conn = {}, nil
+	local tEnd = os.clock() + 0.7
+	conn = RunService.Heartbeat:Connect(function()
+		if ST.isUnloaded or os.clock() > tEnd then if conn then conn:Disconnect() end return end
+		pcall(function()
+			local params = RaycastParams.new()
+			params.FilterType = Enum.RaycastFilterType.Exclude
+			params.FilterDescendantsInstances = { char }
+			for _, part in ipairs(workspace:GetPartBoundsInBox(root.CFrame, Vector3.new(5, 2, 5), params)) do
+				local m = part:FindFirstAncestorOfClass("Model")
+				if m and m ~= char and m:FindFirstChildOfClass("Humanoid") and not hitSet[m] then
+					local plr = Players:GetPlayerFromCharacter(m)
+					if not plr or not IsProtected(plr) then
+						hitSet[m] = true
+						pcall(function() SwingRemote:FireServer("Dropkick", "Dropkick Hit", part) end)
+					end
+				end
+			end
+		end)
+	end)
+	task.delay(1.1, function()
+		pcall(function()
+			char:SetAttribute("Dropkick", false)
+			hum.PlatformStand = false
+			hum.WalkSpeed = 16
+			hum.JumpPower = 50
+		end)
+	end)
+end
+
+function F.AutoComboFire()
+	-- Kick -> jump -> kick, with independently configurable delays (ms).
+	if _G.CLL_ComboBusy then return end
+	_G.CLL_ComboBusy = true
+	task.spawn(function()
+		pcall(function()
+			if not SwingRemote or not SwingRemote.Parent then
+				local r = ReplicatedStorage:FindFirstChild("Remotes")
+				SwingRemote = r and (r:FindFirstChild("Swing") or r:FindFirstChild("swing"))
+			end
+			if not SwingRemote then return end
+			local char = LocalPlayer.Character
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			if not hum or hum.Health <= 0 then return end
+			pcall(function() SwingRemote:FireServer("Kick") end)
+			task.wait(math.max(0, tonumber(ST.ComboKickJump) or 30) / 1000)
+			pcall(function()
+				hum.Jump = true
+				hum:ChangeState(Enum.HumanoidStateType.Jumping)
+			end)
+			pcall(function()
+				local rt = char:FindFirstChild("HumanoidRootPart")
+				if rt then
+					local v = rt.AssemblyLinearVelocity
+					rt.AssemblyLinearVelocity = Vector3.new(v.X, math.max(v.Y, 55), v.Z)
+				end
+			end)
+			task.wait(math.max(0, tonumber(ST.ComboJumpKick) or 40) / 1000)
+			pcall(function() SwingRemote:FireServer("Kick") end)
+			local tail = tonumber(ST.ComboAfterKick) or 0
+			if tail > 0 then task.wait(tail / 1000) end
+		end)
+		_G.CLL_ComboBusy = false
+	end)
+end
+
+function F.SpectatePlayer(plr)
+	local cam = workspace.CurrentCamera
+	if not cam or not plr or not plr.Character then return end
+	local hum = plr.Character:FindFirstChildOfClass("Humanoid")
+	if not hum then return end
+	_G.CLL_SpectateTarget = plr
+	pcall(function() cam.CameraSubject = hum; cam.CameraType = Enum.CameraType.Custom end)
+end
+function F.StopSpectate()
+	_G.CLL_SpectateTarget = nil
+	local cam = workspace.CurrentCamera
+	local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+	if cam and hum then pcall(function() cam.CameraSubject = hum end) end
+end
+do
+	RunService:BindToRenderStep("CLL_SpectateCam", (Enum.RenderPriority.Last.Value or 2000) + 400, function()
+		if ST.isUnloaded then return end
+		local p = _G.CLL_SpectateTarget
+		if not p or not p.Character then return end
+		local cam = workspace.CurrentCamera
+		local hum = p.Character:FindFirstChildOfClass("Humanoid")
+		if cam and hum then
+			if cam.CameraSubject ~= hum then pcall(function() cam.CameraSubject = hum end) end
+			if cam.CameraType ~= Enum.CameraType.Custom then pcall(function() cam.CameraType = Enum.CameraType.Custom end) end
+		end
+	end)
+end
+function F.TeleportToPlayer(plr)
+	local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+	local target = plr and plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+	if not root or not target or plr == LocalPlayer then return end
+	local cam = workspace.CurrentCamera
+	local savedRot = cam and (cam.CFrame - cam.CFrame.Position)
+	local oldPos = root.Position
+	pcall(function() root.CFrame = CFrame.new(target.Position + Vector3.new(0, 3, 0)) * (root.CFrame - root.CFrame.Position) end)
+	pcall(function()
+		if not cam or not savedRot then return end
+		local delta = root.Position - oldPos
+		cam.CFrame = CFrame.new(cam.CFrame.Position + delta) * savedRot
+		local frames, conn = 0, nil
+		conn = RunService.RenderStepped:Connect(function()
+			frames += 1
+			if ST.isUnloaded or frames > 5 then if conn then conn:Disconnect() end return end
+			cam.CFrame = CFrame.new(cam.CFrame.Position) * savedRot
+		end)
+	end)
+end
+
+function F.KickCursorFire()
+	if not SwingRemote or not SwingRemote.Parent then
+		pcall(function()
+			local r = ReplicatedStorage:FindFirstChild("Remotes")
+			SwingRemote = r and (r:FindFirstChild("Swing") or r:FindFirstChild("swing"))
+		end)
+	end
+	if not SwingRemote then return end
+	local char = LocalPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not hum or hum.Health <= 0 then return end
+	-- Native kick decision: in air -> dropkick, moving backwards -> back kick, else kick.
+	local canDrop = hum:GetState() == Enum.HumanoidStateType.Freefall
+		and not char:GetAttribute("DropkickCooldown")
+		and not char:GetAttribute("Hurt")
+		and not char:GetAttribute("Dropkick")
+		and not hum:GetAttribute("Stunned")
+		and not char:GetAttribute("Stunned")
+		and not char:GetAttribute("Downed")
+		and not char:GetAttribute("CantDropkick")
+	if canDrop then
+		pcall(F.DropkickReal)
+		return
+	end
+	local root = char:FindFirstChild("HumanoidRootPart")
+	if root then
+		local md = hum.MoveDirection
+		if md.Magnitude > 0.05 and root.CFrame.LookVector:Dot(md) <= -0.65 then
+			pcall(function() SwingRemote:FireServer("Back Kick") end)
+			return
+		end
+	end
+	pcall(function() SwingRemote:FireServer("Kick") end)
+end
+
+function F.BackKickCursorFire()
+	if not SwingRemote or not SwingRemote.Parent then
+		pcall(function()
+			local r = ReplicatedStorage:FindFirstChild("Remotes")
+			SwingRemote = r and (r:FindFirstChild("Swing") or r:FindFirstChild("swing"))
+		end)
+	end
+	if not SwingRemote then return end
+	local char = LocalPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not hum or hum.Health <= 0 then return end
+	pcall(function() SwingRemote:FireServer("Back Kick") end)
+	local tool = char:FindFirstChildOfClass("Tool")
+	if tool then pcall(function() SwingRemote:FireServer(tool, "Backkick") end) end
+end
+
 function F.dropkickNameLooks(s)
 	s = string.lower(tostring(s or ""))
 	return s:find("dropkick", 1, true) ~= nil
@@ -8578,7 +9264,7 @@ local LI = {
 	camPart = nil,
 }
 
--- Working SFK from the friend sends the Fire packet from the SAVED GROUND
+-- Fire packet is sent from the SAVED GROUND
 -- stand while the body is teleported far away. A Firepoint inside the void
 -- makes the server-side ray start 20k+ studs from the target -> no damage.
 function LI_GetShotOrigin(fallback)
@@ -8860,7 +9546,7 @@ function F.DesyncPin(root)
 			LI.desyncLastJump = now
 			LI.desyncLastT = now
 		end
-		-- friend's working protect: jump the anchor 20k-60k studs every 0.05s,
+		-- jump the anchor 20k-60k studs every 0.05s,
 		-- then orbit around it. This is the "void" you saw.
 		if now - (LI.desyncLastJump or 0) >= 0.05 then
 			LI.desyncLastJump = now
@@ -9354,6 +10040,30 @@ pages.Combat, "ATTACK", {
 	})
 end
 
+function buildSpectate()
+	local panel = new("Frame", { Size = UDim2.new(1, -24, 1, -48), Position = UDim2.fromOffset(12, 12), BackgroundColor3 = Theme.Panel, Parent = pages.Spectate }, { corner(12), stroke() })
+	panel:SetAttribute("CLL_ThemeRole", "panel")
+	label({ Text = "SPECTATE / TELEPORT", Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(260, 20), Position = UDim2.fromOffset(14, 12), Parent = panel })
+	local list = new("ScrollingFrame", { Size = UDim2.new(1, -16, 1, -44), Position = UDim2.fromOffset(8, 36), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 2, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, Parent = panel }, { new("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }) })
+	local function refresh()
+		for _, o in ipairs(list:GetChildren()) do if o:IsA("Frame") then o:Destroy() end end
+		for i, plr in ipairs(Players:GetPlayers()) do
+			if plr ~= LocalPlayer then
+				local row = new("Frame", { Size = UDim2.new(1, 0, 0, 40), BackgroundColor3 = Theme.Row, BackgroundTransparency = 0.25, LayoutOrder = i, Parent = list }, { corner(6) })
+				label({ Text = plr.DisplayName or plr.Name, Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Text, Size = UDim2.new(1, -170, 0, 20), Position = UDim2.fromOffset(12, 2), Parent = row })
+				label({ Text = "@" .. tostring(plr.Name), Font = Enum.Font.Gotham, TextSize = 10, TextColor3 = Theme.Dim, Size = UDim2.new(1, -170, 0, 14), Position = UDim2.fromOffset(12, 22), Parent = row })
+				local watch = new("TextButton", { Text = "Watch", Font = Enum.Font.GothamMedium, TextSize = 11, TextColor3 = Theme.Text, AutoButtonColor = false, Size = UDim2.fromOffset(70, 26), Position = UDim2.new(1, -160, 0.5, -13), BackgroundColor3 = Theme.Off, Parent = row }, { corner(5), stroke() })
+				watch.MouseButton1Click:Connect(function() F.SpectatePlayer(plr) end)
+				local tp = new("TextButton", { Text = "TP", Font = Enum.Font.GothamMedium, TextSize = 11, TextColor3 = Theme.Text, AutoButtonColor = false, Size = UDim2.fromOffset(54, 26), Position = UDim2.new(1, -82, 0.5, -13), BackgroundColor3 = Theme.Off, Parent = row }, { corner(5), stroke() })
+				tp.MouseButton1Click:Connect(function() F.TeleportToPlayer(plr) end)
+			end
+		end
+	end
+	refresh()
+	Players.PlayerAdded:Connect(refresh)
+	Players.PlayerRemoving:Connect(function() task.defer(refresh) end)
+end
+
 function buildTarget()
 	local left = new("Frame", { Size = UDim2.new(0, 300, 1, -48), Position = UDim2.fromOffset(12, 12), BackgroundColor3 = Theme.Panel, ClipsDescendants = true, Parent = pages.Target }, { corner(14), stroke() })
 	left:SetAttribute("CLL_ThemeRole", "panel")
@@ -9379,7 +10089,7 @@ function buildTarget()
 		Parent = scroll,
 	})
 	table.insert(UI_LangHooks, function() if sukWarn and sukWarn.Parent then sukWarn.Text = L("suk_warn") end end)
-	y += 58
+	y += 44
 	slider(scroll, y, L("t_suk_rps"), 1, 60, ST.SUK_FIRERATE_RPS, 1, function(v) ST.SUK_FIRERATE_RPS = v end, function() return ST.SUK_FIRERATE_RPS end, L("d_suk_rps")); y += 58
 	slider(scroll, y, L("t_suk_delay"), 0.01, 0.5, ST.SUK_FireDelay, 0.01, function(v) ST.SUK_FireDelay = v end, function() return ST.SUK_FireDelay end, L("d_suk_delay")); y += 58
 	slider(scroll, y, L("t_suk_targets"), 1, 16, ST.SUK_MaxPerTick, 1, function(v) ST.SUK_MaxPerTick = v end, function() return ST.SUK_MaxPerTick end, L("d_suk_targets")); y += 58
@@ -9471,13 +10181,29 @@ function buildKeybinds()
 	local panel = new("Frame", { Size = UDim2.new(1, -24, 1, -48), Position = UDim2.fromOffset(12, 12), BackgroundColor3 = Theme.Panel, Parent = pages.Keybinds }, { corner(12), stroke() })
 	panel:SetAttribute("CLL_ThemeRole", "panel")
 	label({ Text = "KEYBINDS", Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(200, 20), Position = UDim2.fromOffset(14, 12), Parent = panel })
+local comboPanel = new("Frame", {
+		Name = "CLL_ComboSettings",
+		Size = UDim2.fromOffset(240, 188),
+		Position = UDim2.new(1, -250, 0, 40),
+		BackgroundColor3 = Theme.Panel,
+		BorderSizePixel = 0,
+		Visible = false,
+		ZIndex = 20,
+		Parent = panel,
+	}, { corner(10), stroke() })
+	comboPanel:SetAttribute("CLL_ThemeRole", "panel")
+	label({ Text = "AUTO COMBO (ms)", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Accent, Size = UDim2.new(1, -8, 0, 20), Position = UDim2.fromOffset(8, 4), Parent = comboPanel })
+	slider(comboPanel, 30, "Kick > Jump", 0, 600, ST.ComboKickJump or 30, 1, function(v) ST.ComboKickJump = v end, function() return ST.ComboKickJump or 30 end)
+	slider(comboPanel, 82, "Jump > Kick", 0, 600, ST.ComboJumpKick or 40, 1, function(v) ST.ComboJumpKick = v end, function() return ST.ComboJumpKick or 40 end)
+	slider(comboPanel, 134, "After Kick", 0, 400, ST.ComboAfterKick or 0, 1, function(v) ST.ComboAfterKick = v end, function() return ST.ComboAfterKick or 0 end)
 	local list = new("ScrollingFrame", { Size = UDim2.new(1, -16, 1, -44), Position = UDim2.fromOffset(8, 36), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 2, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, Parent = panel }, { new("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }), new("UIPadding", { PaddingTop = UDim.new(0, 4), PaddingBottom = UDim.new(0, 8), PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6) }) })
 	local bindRows = {
 		{ "Menu", "Menu" }, { "SUK", "SUK" }, { "No Recoil", "NoRecoil" }, { "Anti-CC", "AntiCC" },
 		{ "ESP", "ESP" }, { "Hitbox", "Hitbox" }, { "Fly", "Fly" }, { "Walk Speed", "WalkSpeed" }, { "Jump Power", "JumpPower" },
 		{ "Heal", "Heal" }, { "Silent Aim", "SilentAim" }, { "China Hat", "ChinaHat" }, { "Wings", "Wings" }, { "Anti-Lag", "AntiLag" }, { "Spin", "Spin" },
         { "Teleport Heal", "TeleportHeal" }, { "Teleport Cursor", "TeleportCursor" }, { "Reload Spas", "ReloadSpas" },
-		{ "???", "MenuMusic" }, { "Invis", "LocalInvis" },
+{ "Invis", "LocalInvis" }, { "Dropkick Cursor", "DropkickCursor" }, { "Kick", "KickCursor" }, { "Backkick", "BackKickCursor" },
+		{ "Grab Teleport R", "VRGrabRight" }, { "Grab Teleport L", "VRGrabLeft" }, { "Auto Combo", "AutoCombo" },
 	}
 	_G.CLL_BindTitles = _G.CLL_BindTitles or {}
 	for i, item in ipairs(bindRows) do
@@ -9486,8 +10212,13 @@ function buildKeybinds()
 		local row = new("Frame", { Size = UDim2.new(1, 0, 0, 34), BackgroundColor3 = Theme.Row, BackgroundTransparency = 0.25, LayoutOrder = i, Parent = list }, { corner(6) })
 		label({ Text = title, Font = Enum.Font.Gotham, TextSize = 14, Size = UDim2.new(1, -120, 1, 0), Position = UDim2.fromOffset(12, 0), Parent = row })
 		local cur = Keys[keyName]
-		local btn = new("TextButton", { Text = (cur and cur ~= Enum.KeyCode.Unknown) and cur.Name or "None", Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Theme.Text, AutoButtonColor = false, Size = UDim2.fromOffset(100, 24), Position = UDim2.new(1, -110, 0.5, -12), BackgroundColor3 = Theme.Off, Parent = row }, { corner(6), stroke() })
+		local bx = (keyName == "AutoCombo") and -146 or -110
+		local btn = new("TextButton", { Text = (cur and cur ~= Enum.KeyCode.Unknown) and cur.Name or "None", Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Theme.Text, AutoButtonColor = false, Size = UDim2.fromOffset(100, 24), Position = UDim2.new(1, bx, 0.5, -12), BackgroundColor3 = Theme.Off, Parent = row }, { corner(6), stroke() })
 		btn.MouseButton1Click:Connect(function() btn.Text = "..."; ST.isBinding = true; bindTarget = { btn = btn, keyName = keyName } end)
+		if keyName == "AutoCombo" then
+			local setBtn = new("TextButton", { Text = "Set", Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = Theme.Accent, AutoButtonColor = false, Size = UDim2.fromOffset(30, 24), Position = UDim2.new(1, -38, 0.5, -12), BackgroundColor3 = Theme.Off, Parent = row }, { corner(6), stroke() })
+			setBtn.MouseButton1Click:Connect(function() comboPanel.Visible = not comboPanel.Visible end)
+		end
 		UI_BindLabels[keyName] = btn
 	end
 end
@@ -9737,7 +10468,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v13.43"
+	vBuild.Text = "v14.06"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
@@ -9947,7 +10678,12 @@ function buildSettings()
 	y += 44
 	slider(leftScroll, y, "Grid Speed", 0.1, 5, ST.MenuGridSpeed or 1, 0.1, function(v) ST.MenuGridSpeed = v end, function() return ST.MenuGridSpeed or 1 end)
 	y += 52
+	toggle(leftScroll, y, "Grid Line Flow", function(v) ST.MenuGridFlow = v and true or false; if rebuildMenuGrid and ST.MenuGridEnabled then pcall(rebuildMenuGrid) end end, ST.MenuGridFlow ~= false, function() return ST.MenuGridFlow ~= false end, "Flowing highlight along the grid lines."); y += 72
 	slider(leftScroll, y, "Grid Transparency", 0.05, 0.85, ST.MenuGridTransparency or 0.42, 0.02, function(v) ST.MenuGridTransparency = v end, function() return ST.MenuGridTransparency or 0.42 end)
+	y += 52
+	slider(leftScroll, y, "Menu Corner Radius", 0, 28, ST.MenuCornerRadius or 18, 1, function(v)
+		pcall(F.applyMenuCornerRadius, v)
+	end, function() return ST.MenuCornerRadius or 18 end)
 	y += 52
 	slider(leftScroll, y, "Grid Rotation", 0, 45, ST.MenuGridRotation or 0, 1, function(v)
 		ST.MenuGridRotation = v
@@ -10268,6 +11004,12 @@ function buildSettings()
 	toggle(leftScroll, y, L("t_wm_binds"), function(v) ST.WatermarkBindsVisible = v; if watermarkBinds then watermarkBinds.Visible = v end end, false, function() return ST.WatermarkBindsVisible == true end, L("d_wm_binds")); y += 48
 	toggle(leftScroll, y, L("t_wm_world"), function(v) ST.WatermarkWorldVisible = v; if watermarkWorld then watermarkWorld.Visible = v end end, false, function() return ST.WatermarkWorldVisible == true end, L("d_wm_world")); y += 48
 	toggle(leftScroll, y, "Watermark Gradient", function(v) ST.WatermarkGradientEnabled = v end, true, function() return ST.WatermarkGradientEnabled ~= false end, "Animated gradient on the watermark outline."); y += 54
+	slider(leftScroll, y, "Watermark Opacity", 0, 0.9, ST.WatermarkTransparency or 0.3, 0.02, function(v)
+		ST.WatermarkTransparency = v
+		for _, w in ipairs({ watermarkMain, watermarkWorld, watermarkBinds }) do
+			if w then pcall(function() w.BackgroundTransparency = v end) end
+		end
+	end, function() return ST.WatermarkTransparency or 0.3 end); y += 52
 	
 	local animLbl = label({ Text = "UI Animation: " .. tostring(AnimName), TextSize = 13, Size = UDim2.new(1, -40, 0, 20), Position = UDim2.fromOffset(PAD, y), Parent = leftScroll }); y += 25
 	local animBtn = new("TextButton", { Text = "Cycle preset", Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Theme.Text, Size = UDim2.fromOffset(120, 28), Position = UDim2.fromOffset(PAD, y), BackgroundColor3 = Theme.Row, AutoButtonColor = false, Parent = leftScroll }, { corner(8), stroke() }); y += 48
@@ -10316,39 +11058,27 @@ function buildSettings()
 	y += 56
 	-- easter egg at very bottom (below UnHook)
 	local eggY = y
-	local volHost = new("Frame", {
-		Size = UDim2.new(1, 0, 0, 94),
+	local eggHost = new("Frame", {
+		Size = UDim2.new(1, 0, 0, 66),
 		Position = UDim2.fromOffset(0, eggY + 48),
 		BackgroundTransparency = 1,
-		Visible = ST.MenuMusicEnabled == true,
+		Visible = ST.EggPistolov == true,
 		Parent = leftScroll,
 	})
-	toggle(leftScroll, eggY, "???", function(v)
-		ST.MenuMusicEnabled = v
-		volHost.Visible = v == true
-		if updateMenuMusic then pcall(updateMenuMusic) end
-		-- expand canvas when volume row appears
-		local extra = v and 96 or 0
-		leftScroll.CanvasSize = UDim2.fromOffset(0, math.max(eggY + 48 + extra + 40, 900))
-	end, false, function() return ST.MenuMusicEnabled == true end, "")
-	slider(volHost, 4, "Volume", 0, 1, ST.MenuMusicVolume or 0.35, 0.05, function(v)
+	slider(eggHost, 6, "Volume", 0, 1, ST.MenuMusicVolume or 0.35, 0.05, function(v)
 		ST.MenuMusicVolume = v
 		if updateMenuMusic then pcall(updateMenuMusic) end
 	end, function() return ST.MenuMusicVolume or 0.35 end)
-	local musicBox = new("TextBox", {
-		PlaceholderText = "track URL or rbxassetid id",
-		PlaceholderColor3 = Theme.Dim,
-		Text = tostring(ST.MenuMusicId or ""),
-		Font = Enum.Font.Gotham, TextSize = 12, TextColor3 = Theme.Text,
-		Size = UDim2.new(1, -40, 0, 28), Position = UDim2.fromOffset(20, 40),
-		BackgroundColor3 = Theme.Row, BorderSizePixel = 0, ClearTextOnFocus = false,
-		Parent = volHost,
-	}, { corner(6), stroke() })
-	musicBox.FocusLost:Connect(function()
-		ST.MenuMusicId = musicBox.Text
+	toggle(leftScroll, eggY, "???", function(v)
+		ST.EggPistolov = v and true or false
+		ST.MenuMusicEnabled = ST.EggPistolov
+		eggHost.Visible = ST.EggPistolov
+		CLL_MENU_MUSIC_URL = ST.EggPistolov and UnloadSoundURL or ""
 		if updateMenuMusic then pcall(updateMenuMusic) end
-	end)
-	y = eggY + 48 + (ST.MenuMusicEnabled and 96 or 0)
+		local extra = ST.EggPistolov and 80 or 0
+		leftScroll.CanvasSize = UDim2.fromOffset(0, math.max(eggY + 48 + extra + 40, 900))
+	end, false, function() return ST.EggPistolov == true end, "")
+	y = eggY + 48 + (ST.EggPistolov and 80 or 0)
 	leftScroll.CanvasSize = UDim2.fromOffset(0, math.max(y + 40, 1600))
 	unhookBtn.MouseButton1Click:Connect(function()
 		if ST._unloading then return end
@@ -10909,6 +11639,7 @@ pcall(function() if watermarkMain then watermarkMain:Destroy() end end)
 				grid = ST.MenuGridEnabled == true,
 				gridStyle = ST.MenuBgStyle,
 				gridSpeed = ST.MenuGridSpeed,
+				gridFlow = ST.MenuGridFlow,
 				gridTr = ST.MenuGridTransparency,
 				gridRot = ST.MenuGridRotation,
 				gridCol = colorToArr(ST.MenuGridColor),
@@ -10922,6 +11653,7 @@ pcall(function() if watermarkMain then watermarkMain:Destroy() end end)
 				dmgCol = colorToArr(ST.DamageNumbersColor),
 				dmgHead = colorToArr(ST.DamageNumbersHeadColor),
 				uiOpacity = ST.UIOpacity,
+				cornerR = ST.MenuCornerRadius or 18,
 				accentH = ST.AccentH,
 				accentS = ST.AccentS,
 				accentV = ST.AccentV,
@@ -10929,7 +11661,26 @@ pcall(function() if watermarkMain then watermarkMain:Destroy() end end)
 		}
 	end
 
+local CFG_DEFAULT_ST, CFG_DEFAULT_KEYS, CFG_DEFAULT_ESP, CFG_DEFAULT_HB, CFG_DEFAULT_THEME = {}, {}, {}, {}, {}
+for k, v in pairs(ST) do CFG_DEFAULT_ST[k] = v end
+for k, v in pairs(Keys) do CFG_DEFAULT_KEYS[k] = v end
+for k, v in pairs(ESP_Config) do CFG_DEFAULT_ESP[k] = v end
+for k, v in pairs(Hitbox_Config) do CFG_DEFAULT_HB[k] = v end
+for k, v in pairs(Theme) do CFG_DEFAULT_THEME[k] = v end
+
 function applyConfig(data)
+		-- FULL RESET: a newly loaded config must not inherit anything from the previous one
+		for k in pairs(ST) do
+			local d = CFG_DEFAULT_ST[k]
+			if d ~= nil then
+				if typeof(d) == "Color3" then ST[k] = Color3.new(d.R, d.G, d.B) else ST[k] = d end
+			end
+		end
+		for k in pairs(Keys) do Keys[k] = CFG_DEFAULT_KEYS[k] or Enum.KeyCode.Unknown end
+		for k in pairs(ESP_Config) do ESP_Config[k] = CFG_DEFAULT_ESP[k] end
+		for k in pairs(Hitbox_Config) do Hitbox_Config[k] = CFG_DEFAULT_HB[k] end
+		for k in pairs(Theme) do Theme[k] = CFG_DEFAULT_THEME[k] end
+		table.clear(FriendsList); table.clear(Whitelist)
 		if type(data) ~= "table" then return end
 		-- full ST table (v3) — only known ST keys; never invent fields; never start freezers
 		if type(data.st) == "table" then
@@ -11135,6 +11886,7 @@ function applyConfig(data)
 			if m.grid ~= nil then ST.MenuGridEnabled = m.grid and true or false end
 			if type(m.gridStyle) == "string" then ST.MenuBgStyle = m.gridStyle end
 			if type(m.gridSpeed) == "number" then ST.MenuGridSpeed = m.gridSpeed end
+			if type(m.gridFlow) == "boolean" then ST.MenuGridFlow = m.gridFlow end
 			if type(m.gridTr) == "number" then ST.MenuGridTransparency = m.gridTr end
 			if type(m.gridRot) == "number" then ST.MenuGridRotation = m.gridRot end
 			col("gridCol", "MenuGridColor")
@@ -11148,6 +11900,7 @@ function applyConfig(data)
 			col("dmgCol", "DamageNumbersColor")
 			col("dmgHead", "DamageNumbersHeadColor")
 			if type(m.uiOpacity) == "number" then ST.UIOpacity = m.uiOpacity end
+			if type(m.cornerR) == "number" then pcall(F.applyMenuCornerRadius, m.cornerR) end
 			if type(m.accentH) == "number" then ST.AccentH = m.accentH end
 			if type(m.accentS) == "number" then ST.AccentS = m.accentS end
 			if type(m.accentV) == "number" then ST.AccentV = m.accentV end
@@ -11556,6 +12309,9 @@ function saveConfigNamed(name, overwrite)
 				BackgroundColor3 = Theme.Off,
 				Parent = row,
 			}, { corner(5) })
+			lb:SetAttribute("NoTheme", true)
+			lb.BackgroundColor3 = Color3.fromRGB(40, 44, 48)
+			lb.TextColor3 = Color3.fromRGB(220, 220, 220)
 			lb.MouseButton1Click:Connect(function()
 				cfgBox.Text = short
 				local ok, err = loadConfigNamed(short)
@@ -11571,6 +12327,9 @@ function saveConfigNamed(name, overwrite)
 				BackgroundColor3 = Theme.Off,
 				Parent = row,
 			}, { corner(5) })
+			db:SetAttribute("NoTheme", true)
+			db.BackgroundColor3 = Color3.fromRGB(40, 44, 48)
+			db.TextColor3 = Color3.fromRGB(220, 220, 220)
 			db.MouseButton1Click:Connect(function()
 				deleteConfigNamed(short)
 				if auto == short then setAutoload(nil) end
@@ -11688,7 +12447,7 @@ _G.CLL_LogEvent = CLL_LogEvent
 -- inject log AFTER UI is up, background only (no VPN = slow; must not block menu)
 -- moved to end of boot
 
-buildCombat(); buildTarget(); buildKeybinds(); buildVR(); buildSettings(); buildProfile()
+buildCombat(); buildTarget(); buildKeybinds(); buildVR(); buildSpectate(); buildSettings(); buildProfile()
 task.defer(function()
 	task.wait(0.05)
 	pcall(function() if applyMenuPanelTransparency then applyMenuPanelTransparency() end end)
@@ -11751,6 +12510,7 @@ buildFeaturePage(pages.Effects, "EFFECTS", {
 		detailColor(d, 6, "Others color", function() return ST.ColorOthers or Color3.fromRGB(255, 220, 50) end, function(c) ST.ColorOthers = c end)
 		detailColor(d, 7, "Friends color", function() return ST.ColorFriends or Color3.fromRGB(85, 255, 127) end, function(c) ST.ColorFriends = c end)
 	end },
+	{ name = "Kill Cursor FX", initial = true, getState = function() return ST.KillCursorWingsEnabled end, onToggle = function(v) ST.KillCursorWingsEnabled = v and true or false end, buildDetail = nil },
 	{ name = "Aim Visualizer", nameKey = "t_aimvis", descKey = "d_aimvis", initial = false, getState = function() return ST.TrueCrosshairEnabled end, onToggle = function(v) ST.TrueCrosshairEnabled = v; if aimDot then aimDot.Visible = v end; if aimRing then aimRing.Visible = v end end, buildDetail = nil },
 	{ name = "Damage Numbers", initial = false, getState = function() return ST.DamageNumbersEnabled end, onToggle = function(v)
 		ST.DamageNumbersEnabled = v
@@ -12040,7 +12800,7 @@ rebuildMenuGrid = function()
 			return f
 		end
 
-		if style == "waves" then
+if style == "waves" then
 			-- NO rotation. Horizontal waves full width (header + body)
 			local waves = {}
 			for i = 0, 28 do
@@ -12070,19 +12830,32 @@ rebuildMenuGrid = function()
 				end
 			end)
 		elseif style == "chess" then
-			-- same scroll as grid + filled checker cubes
+			-- OPTIMIZED: only cover the visible window + margin, rotate via one holder,
+			-- and write colours only when the theme/transparency actually changes.
+			local holder = Instance.new("Frame")
+			holder.BackgroundTransparency = 1
+			holder.Size = UDim2.fromScale(2.6, 2.6)
+			holder.Position = UDim2.fromScale(0.5, 0.5)
+			holder.AnchorPoint = Vector2.new(0.5, 0.5)
+			holder.Rotation = tonumber(ST.MenuGridRotation) or 0
+			holder.ZIndex = 0
+			holder.Parent = folder
+			local ws = window.AbsoluteSize
+			local cols = math.clamp(math.ceil((ws.X > 0 and ws.X or 700) / spacing) + 4, 8, 44)
+			local rows = math.clamp(math.ceil((ws.Y > 0 and ws.Y or 520) / spacing) + 4, 8, 32)
 			local cells = {}
 			local dark = Color3.new(col.R * 0.28, col.G * 0.28, col.B * 0.28)
-			for gy = 0, 70 do
-				for gx = 0, 90 do
+			for gy = 0, rows do
+				for gx = 0, cols do
 					local on = ((gx + gy) % 2 == 0)
 					cells[#cells + 1] = {
-						f = mk(folder, gx * spacing - spacing, gy * spacing - spacing, spacing, spacing, on and col or dark, on and (tr * 0.45 + 0.35) or (tr * 0.75 + 0.15)),
+						f = mk(holder, (gx - cols / 2) * spacing, (gy - rows / 2) * spacing, spacing, spacing,
+							on and col or dark, on and (tr * 0.45 + 0.35) or (tr * 0.75 + 0.15)),
 						gx = gx, gy = gy, on = on,
 					}
 				end
 			end
-			local scrollOff = 0
+			local scrollOff, lastCol, lastTr = 0, nil, nil
 			menuGridConn = RunService.RenderStepped:Connect(function(dt)
 				if ST.isUnloaded or not ST.MenuGridEnabled or not folder.Parent then
 					if menuGridConn then menuGridConn:Disconnect() end
@@ -12090,16 +12863,19 @@ rebuildMenuGrid = function()
 				end
 				local spd = math.clamp(ST.MenuGridSpeed or 1, 0.05, 8)
 				scrollOff = (scrollOff + (dt or 0.016) * spd * 12) % spacing
-				local off = scrollOff
+				holder.Rotation = tonumber(ST.MenuGridRotation) or 0
 				local c2 = Theme.Accent
 				local dark2 = Color3.new(c2.R * 0.28, c2.G * 0.28, c2.B * 0.28)
 				local tr2 = math.clamp(ST.MenuGridTransparency or tr, 0.2, 0.98)
-				local tilt = tonumber(ST.MenuGridRotation) or 0
+				if c2 ~= lastCol or tr2 ~= lastTr then
+					lastCol, lastTr = c2, tr2
+					for _, c in ipairs(cells) do
+						c.f.BackgroundColor3 = c.on and c2 or dark2
+						c.f.BackgroundTransparency = c.on and (tr2 * 0.45 + 0.35) or (tr2 * 0.75 + 0.15)
+					end
+				end
 				for _, c in ipairs(cells) do
-					c.f.Position = UDim2.fromOffset(c.gx * spacing - spacing - off, c.gy * spacing - spacing - off)
-					c.f.BackgroundColor3 = c.on and c2 or dark2
-					c.f.BackgroundTransparency = c.on and (tr2 * 0.45 + 0.35) or (tr2 * 0.75 + 0.15)
-					c.f.Rotation = tilt
+					c.f.Position = UDim2.fromOffset((c.gx - cols / 2) * spacing - scrollOff, (c.gy - rows / 2) * spacing - scrollOff)
 				end
 			end)
 		else
@@ -12131,10 +12907,12 @@ rebuildMenuGrid = function()
 				local off = scrollOff
 				local c2 = Theme.Accent
 				local tr2 = math.clamp(ST.MenuGridTransparency or tr, 0.2, 0.98)
+				local gt = (os.clock() - t0) * spd
 				holder.Rotation = tonumber(ST.MenuGridRotation) or 0
 				for _, L in ipairs(lines) do
+					local flow = ST.MenuGridFlow and ((math.sin(gt * 1.4 + L.i * 0.22) + 1) * 0.5) or 0
 					L.ln.BackgroundColor3 = c2
-					L.ln.BackgroundTransparency = tr2
+					L.ln.BackgroundTransparency = math.clamp(tr2 - flow * 0.2, 0.02, 0.98)
 					L.ln.Rotation = 0
 					if L.axis == "v" then
 						L.ln.Position = UDim2.fromOffset(L.i * spacing - spacing * 14 - off, -spacing * 14)
@@ -12199,7 +12977,8 @@ function F.ensureWmGlow(wm)
 	glow.Active = false
 	glow.Parent = wm.Parent
 	local gc = Instance.new("UICorner")
-	gc.CornerRadius = UDim.new(1, 0)
+	local srcC = wm:FindFirstChildOfClass("UICorner")
+	gc.CornerRadius = srcC and srcC.CornerRadius or UDim.new(0, 12)
 	gc.Parent = glow
 	WMGlowRegistry[wm] = glow
 	wm.Destroying:Connect(function()
@@ -12227,12 +13006,17 @@ function F.syncWmGlow(wm)
 	glow.Position = UDim2.fromOffset(math.floor(x + 0.5), math.floor(y + 0.5))
 	glow.Size = UDim2.fromOffset(math.max(1, math.ceil(asz.X + gap * 2)), math.max(1, math.ceil(asz.Y + gap * 2)))
 	glow.ZIndex = math.max(0, (wm.ZIndex or 1) - 1)
+	pcall(function()
+		local srcC = wm:FindFirstChildOfClass("UICorner")
+		local gc = glow:FindFirstChildOfClass("UICorner")
+		if srcC and gc then gc.CornerRadius = srcC.CornerRadius end
+	end)
 end
 
 function styleWatermarkPill(wm)
 	if not wm then return end
 	wm.BackgroundColor3 = Color3.fromRGB(16, 18, 24)
-	wm.BackgroundTransparency = 0.08
+	wm.BackgroundTransparency = ST.WatermarkTransparency or 0.3
 	wm.ClipsDescendants = false
 	local st = wm:FindFirstChildOfClass("UIStroke")
 	if not st then
@@ -12293,7 +13077,7 @@ function createWatermark(name, pos, width)
 		Size = UDim2.fromOffset(width, 30),
 		Position = pos,
 		BackgroundColor3 = Color3.fromRGB(16, 18, 24),
-		BackgroundTransparency = 0.08,
+		BackgroundTransparency = ST.WatermarkTransparency or 0.3,
 		BorderSizePixel = 0,
 		ClipsDescendants = false,
 		Parent = gui,
@@ -12338,7 +13122,7 @@ function F.wmParent(wm)
 end
 
 function F.CLL_InitWatermarks()
-watermarkMain = createWatermark("Main", UDim2.fromOffset(14, 70), 160)
+watermarkMain = createWatermark("Main", UDim2.fromOffset(14, 90), 160)
 pcall(function() watermarkMain.Visible = ST.WatermarkMainVisible == true end)
 local wmLogo = label({ Text = "CLL", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Accent, AutomaticSize = Enum.AutomaticSize.X, Size = UDim2.fromOffset(0, 30), Parent = F.wmParent(watermarkMain) })
 local wmName = label({
@@ -12348,7 +13132,7 @@ local wmName = label({
 })
 subscribeTheme(function()
 	pcall(function()
-		wmLogo.TextColor3 = Theme.Accent
+		wmLogo.TextColor3 = Theme.Text
 		styleWatermarkPill(watermarkMain)
 		styleWatermarkPill(watermarkWorld)
 		styleWatermarkPill(watermarkBinds)
@@ -12364,11 +13148,13 @@ function wmSep(parent)
 	})
 end
 wmSep(F.wmParent(watermarkMain))
+if CLL_IconAssets.fps then new("ImageLabel", { Image = CLL_IconAssets.fps, Size = UDim2.fromOffset(16, 16), BackgroundTransparency = 1, ImageColor3 = Theme.Dim, Parent = F.wmParent(watermarkMain) }) end
 local fpsLbl = label({ Text = "-- FPS", Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Theme.Text, AutomaticSize = Enum.AutomaticSize.X, Size = UDim2.fromOffset(0, 30), Parent = F.wmParent(watermarkMain) })
 wmSep(F.wmParent(watermarkMain))
+if CLL_IconAssets.ping then new("ImageLabel", { Image = CLL_IconAssets.ping, Size = UDim2.fromOffset(16, 16), BackgroundTransparency = 1, ImageColor3 = Theme.Dim, Parent = F.wmParent(watermarkMain) }) end
 local pingLbl = label({ Text = "-- ms", Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Theme.Dim, AutomaticSize = Enum.AutomaticSize.X, Size = UDim2.fromOffset(0, 30), Parent = F.wmParent(watermarkMain) })
 
-watermarkWorld = createWatermark("World", UDim2.fromOffset(14, 108), 100)
+watermarkWorld = createWatermark("World", UDim2.fromOffset(14, 128), 100)
 pcall(function() watermarkWorld.Visible = ST.WatermarkWorldVisible == true end)
 local worldLbl = label({ Text = "Time: 00:00", Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Theme.Text, AutomaticSize = Enum.AutomaticSize.X, Size = UDim2.fromOffset(0, 30), Parent = F.wmParent(watermarkWorld) })
 
@@ -12376,9 +13162,9 @@ local worldLbl = label({ Text = "Time: 00:00", Font = Enum.Font.GothamMedium, Te
 watermarkBinds = new("Frame", {
 	Name = "CLL_WM_Binds",
 	Size = UDim2.fromOffset(160, 30),
-	Position = UDim2.fromOffset(14, 146),
+	Position = UDim2.fromOffset(14, 166),
 	BackgroundColor3 = Color3.fromRGB(16, 18, 24),
-	BackgroundTransparency = 0.08,
+	BackgroundTransparency = ST.WatermarkTransparency or 0.3,
 	BorderSizePixel = 0,
 	ClipsDescendants = false,
 	Parent = gui,
@@ -12407,51 +13193,52 @@ F.wmMakeDraggable(watermarkBinds)
 -- liquid gradient outline on watermark strokes (Offset flow + soft rotation)
 do
 	local wmList = { watermarkMain, watermarkWorld, watermarkBinds }
-	local acc = 0
-	local phase = 0
-	RunService.RenderStepped:Connect(function(dt)
-		if ST.isUnloaded then return end
-		if ST.WatermarkGradientEnabled == false then return end
-		acc += dt
-		if acc < 0.025 then return end
-		local step = acc
-		acc = 0
-		phase = (phase + step * 0.55) % 1
-		ST.WatermarkGradRot = ((ST.WatermarkGradRot or 0) + step * 28) % 360
-		local base = Theme.Accent
-		if typeof(base) ~= "Color3" then base = Color3.fromRGB(90, 160, 255) end
+	local grads = {}
+	local t0 = os.clock()
+	local lastBase = nil
+	local function palette(base)
 		local mid = ST.MenuGradientColor2
 		if typeof(mid) ~= "Color3" then mid = base:Lerp(Color3.new(1, 1, 1), 0.45) end
 		local hi = base:Lerp(Color3.new(1, 1, 1), 0.55)
 		local lo = base:Lerp(Color3.new(0, 0, 0), 0.25)
-		local cs = ColorSequence.new({
+		return ColorSequence.new({
 			ColorSequenceKeypoint.new(0, lo),
 			ColorSequenceKeypoint.new(0.25, base),
 			ColorSequenceKeypoint.new(0.5, hi),
 			ColorSequenceKeypoint.new(0.75, mid),
 			ColorSequenceKeypoint.new(1, lo),
 		})
-		for _, wm in ipairs(wmList) do
-			if wm and wm.Parent and wm.Visible then
-				local st = wm:FindFirstChildOfClass("UIStroke")
-				if not st then
-					st = Instance.new("UIStroke")
-					st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-					st.Thickness = 1.4
-					st.Parent = wm
-				end
-				st.Color = Color3.new(1, 1, 1) -- gradient drives colour
-				st.Transparency = 0.15
-				st.Thickness = 1.35
-				local gr = st:FindFirstChildOfClass("UIGradient")
-				if not gr then
-					gr = Instance.new("UIGradient")
-					gr.Parent = st
-				end
-				gr.Color = cs
-				gr.Rotation = ST.WatermarkGradRot
-				-- liquid scroll along the border
-				gr.Offset = Vector2.new(phase * 2 - 1, 0)
+	end
+	for _, wm in ipairs(wmList) do
+		local st = wm and wm:FindFirstChildOfClass("UIStroke")
+		if wm then
+			if not st then
+				st = Instance.new("UIStroke")
+				st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+				st.Parent = wm
+			end
+			st.Color = Color3.new(1, 1, 1)
+			st.Transparency = 0.15
+			st.Thickness = 1.35
+			local gr = st:FindFirstChildOfClass("UIGradient")
+			if not gr then gr = Instance.new("UIGradient"); gr.Parent = st end
+			grads[#grads + 1] = gr
+		end
+	end
+	RunService.RenderStepped:Connect(function(dt)
+		if ST.isUnloaded or ST.WatermarkGradientEnabled == false then return end
+		local t = (os.clock() - t0) * 0.55
+		local off = math.sin(t * math.pi) * 0.9
+		local rot = (ST.MenuFrameStrokeGradRotation or 45) + math.sin(t * 0.7) * 6
+		local base = Theme.Accent
+		if typeof(base) ~= "Color3" then base = Color3.fromRGB(90, 160, 255) end
+		local changed = base ~= lastBase
+		if changed then lastBase = Color3.new(base.R, base.G, base.B) end
+		for _, gr in ipairs(grads) do
+			if gr and gr.Parent then
+				if changed then gr.Color = palette(base) end
+				gr.Offset = Vector2.new(off, 0)
+				gr.Rotation = rot
 			end
 		end
 	end)
@@ -12502,6 +13289,7 @@ task.spawn(function()
 				local w = math.clamp(math.ceil(bounds.X) + padX, 96, 360)
 				local h = math.clamp(math.ceil(bounds.Y) + padY, 28, 320)
 				watermarkBinds.Size = UDim2.fromOffset(w, h)
+				-- keep the cooldown block strictly below the (auto-growing) binds block
 				bindsLbl.Size = UDim2.new(1, 0, 1, 0)
 				styleWatermarkPill(watermarkBinds)
 pcall(function() watermarkBinds.Visible = ST.WatermarkBindsVisible == true end)
@@ -12516,6 +13304,77 @@ end)
 
 
 end
+-- Search in the header: shows matching options, their tab, and a toggle jump.
+do
+	local searchBox = new("TextBox", {
+		Text = "", PlaceholderText = "Search", PlaceholderColor3 = Theme.Dim,
+		Font = Enum.Font.Gotham, TextSize = 12, TextColor3 = Theme.Text,
+		Size = UDim2.fromOffset(210, 28), AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0.5, 0, 0.5, 0), BackgroundColor3 = Theme.Row,
+		BorderSizePixel = 0, ClearTextOnFocus = false, ZIndex = 10, Parent = header,
+	}, { corner(7), stroke() })
+	local resultsFrame = new("Frame", {
+		Size = UDim2.fromOffset(270, 232), AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 58),
+		BackgroundColor3 = Theme.Panel, BorderSizePixel = 0, Visible = false, ZIndex = 50, Parent = window,
+	}, { corner(10), stroke() })
+	local function clearResults()
+		for _, o in ipairs(resultsFrame:GetChildren()) do
+			if o:IsA("GuiObject") then o:Destroy() end
+		end
+	end
+	local function clickToggle(title, tab)
+		local page = pages[tab]
+		if not page then return end
+		for _, o in ipairs(page:GetDescendants()) do
+			if o:IsA("TextButton") and o.Size == UDim2.fromOffset(42, 24) then
+				local par = o.Parent
+				if par then
+					for _, sib in ipairs(par:GetChildren()) do
+						if sib:IsA("TextLabel") and sib.Text == title then
+							pcall(function() o.MouseButton1Click:Fire() end)
+							return
+						end
+					end
+				end
+			end
+		end
+	end
+	searchBox:GetPropertyChangedSignal("Text"):Connect(function()
+		clearResults()
+		local q = string.lower(searchBox.Text)
+		if #q < 2 then resultsFrame.Visible = false return end
+		local found, seen = {}, {}
+		for name, page in pairs(pages) do
+			for _, o in ipairs(page:GetDescendants()) do
+				if (o:IsA("TextLabel") or o:IsA("TextButton")) and o.Text and o.Text ~= ""
+					and (o.TextSize or 12) >= 12 and #o.Text <= 34
+					and not o.Text:find("\n", 1, true) and not o.Text:find(" - ", 1, true)
+					and not o.Text:find("@", 1, true) and not o.Text:find("·", 1, true) then
+					local txt = string.lower(o.Text)
+					if txt:find(q, 1, true) and not seen[o.Text] then
+						seen[o.Text] = true
+						found[#found + 1] = { title = o.Text, tab = name }
+					end
+				end
+			end
+		end
+		for i, r in ipairs(found) do
+			if i > 8 then break end
+			local row = new("Frame", { Size = UDim2.new(1, -12, 0, 25), Position = UDim2.fromOffset(6, (i - 1) * 28), BackgroundTransparency = 1, Parent = resultsFrame })
+			label({ Text = r.title .. "  ·  " .. r.tab, Font = Enum.Font.Gotham, TextSize = 10, TextColor3 = Theme.Text, Size = UDim2.new(1, -84, 1, 0), Parent = row })
+			local tg = new("TextButton", { Text = "T", Font = Enum.Font.GothamBold, TextSize = 10, TextColor3 = Theme.Text, AutoButtonColor = false, Size = UDim2.fromOffset(22, 20), Position = UDim2.new(1, -64, 0.5, -10), BackgroundColor3 = Theme.Off, Parent = row }, { corner(4) })
+			tg.MouseButton1Click:Connect(function() clickToggle(r.title, r.tab) end)
+			local go = new("TextButton", { Text = "Go", Font = Enum.Font.GothamMedium, TextSize = 10, TextColor3 = Theme.Accent, AutoButtonColor = false, Size = UDim2.fromOffset(36, 20), Position = UDim2.new(1, -38, 0.5, -10), BackgroundColor3 = Theme.Off, Parent = row }, { corner(4) })
+			go.MouseButton1Click:Connect(function() selectTab(r.tab); resultsFrame.Visible = false; searchBox.Text = "" end)
+		end
+		if #found == 0 then
+			label({ Text = "Nothing found", Font = Enum.Font.Gotham, TextSize = 11, TextColor3 = Theme.Dim, Size = UDim2.new(1, -12, 0, 24), Position = UDim2.fromOffset(6, 4), Parent = resultsFrame })
+		end
+		resultsFrame.Size = UDim2.fromOffset(270, math.clamp(math.max(#found, 1), 1, 8) * 28 + 16)
+		resultsFrame.Visible = true
+	end)
+end
+
 pcall(F.CLL_InitWatermarks)
 
 -- cold start: all watermarks follow ST (default OFF)
@@ -12752,7 +13611,25 @@ function TeleportToCursor()
 		if res then pos = res.Position end
 	end
 	if not pos then return end
-	root.CFrame = CFrame.new(pos + Vector3.new(0, 3.2, 0))
+	-- keep facing: CFrame.new() alone snaps rotation to default and breaks the camera
+	local cam = workspace.CurrentCamera
+	local savedRot = cam and (cam.CFrame - cam.CFrame.Position) or nil
+	local oldPos = root.Position
+	root.CFrame = CFrame.new(pos + Vector3.new(0, 3.2, 0)) * (root.CFrame - root.CFrame.Position)
+	pcall(function() VR_Cam_Rotation = root.CFrame.Rotation end)
+	pcall(function()
+		if not cam or not savedRot then return end
+		pcall(function() VR_Cam_Rotation = savedRot end)
+		local delta = root.Position - oldPos
+		cam.CFrame = CFrame.new(cam.CFrame.Position + delta) * savedRot
+		local frames, conn = 0, nil
+		conn = RunService.RenderStepped:Connect(function()
+			frames += 1
+			if ST.isUnloaded or frames > 5 then if conn then conn:Disconnect() end return end
+			cam.CFrame = CFrame.new(cam.CFrame.Position) * savedRot
+		end)
+	end)
+
 	root.AssemblyLinearVelocity = Vector3.zero
 	root.AssemblyAngularVelocity = Vector3.zero
 end
@@ -12773,7 +13650,24 @@ function TeleportToHeal()
 	end
 	if not brick then return end
 	local pos = brick.Position + Vector3.new(0, 3.5, 0)
-	root.CFrame = CFrame.new(pos)
+	local cam = workspace.CurrentCamera
+	local savedRot = cam and (cam.CFrame - cam.CFrame.Position) or nil
+	local oldPos = root.Position
+	root.CFrame = CFrame.new(pos) * (root.CFrame - root.CFrame.Position)
+	pcall(function() VR_Cam_Rotation = root.CFrame.Rotation end)
+	pcall(function()
+		if not cam or not savedRot then return end
+		pcall(function() VR_Cam_Rotation = savedRot end)
+		local delta = root.Position - oldPos
+		cam.CFrame = CFrame.new(cam.CFrame.Position + delta) * savedRot
+		local frames, conn = 0, nil
+		conn = RunService.RenderStepped:Connect(function()
+			frames += 1
+			if ST.isUnloaded or frames > 5 then if conn then conn:Disconnect() end return end
+			cam.CFrame = CFrame.new(cam.CFrame.Position) * savedRot
+		end)
+	end)
+
 	root.AssemblyLinearVelocity = Vector3.zero
 end
 
@@ -12803,13 +13697,24 @@ UIS.InputBegan:Connect(function(input, gp)
 			bindTarget = nil
 			return
 		end
-		-- mouse buttons as binds
-		if input.UserInputType == Enum.UserInputType.MouseButton1
-			or input.UserInputType == Enum.UserInputType.MouseButton2
-			or input.UserInputType == Enum.UserInputType.MouseButton3 then
+		-- mouse buttons as binds (MouseButton4/5 = side XButtons where supported)
+		local picked = nil
+		pcall(function()
+			local kcName = tostring(input.KeyCode.Name)
+			local utName = tostring(input.UserInputType.Name)
+			-- Roblox exposes the side button as KeyCode.MouseBackButton;
+			-- XButton1/2 and MouseButton4/5 do not exist in the Roblox enums.
+			if kcName:find("MouseBack", 1, true) or kcName:find("XButton", 1, true) then
+				picked = Enum.KeyCode.MouseBackButton
+			elseif utName:find("MouseButton", 1, true) then
+				picked = input.UserInputType
+			end
+		end)
+		if picked then
 			if bindTarget then
-				Keys[bindTarget.keyName] = input.UserInputType
-				bindTarget.btn.Text = input.UserInputType.Name
+				Keys[bindTarget.keyName] = picked
+				bindTarget.btn.Text = picked.Name
+				if CLL_Notify then pcall(CLL_Notify, "Bind", tostring(picked.Name)) end
 			end
 			ST.isBinding = false
 			bindTarget = nil
@@ -12817,19 +13722,23 @@ UIS.InputBegan:Connect(function(input, gp)
 		end
 		return
 	end
-	if gp or UIS:GetFocusedTextBox() then return end
+	-- side mouse buttons are often reported as gameProcessed by the browser
+	local sideMouse = false
+	pcall(function()
+		sideMouse = tostring(input.UserInputType.Name):find("MouseButton", 1, true) ~= nil
+			or tostring(input.KeyCode.Name):find("XButton", 1, true) ~= nil
+	end)
+	if (gp and not sideMouse) or UIS:GetFocusedTextBox() then return end
 	local key = input.KeyCode
-	local menuKey = Keys.Menu
-	if typeof(menuKey) ~= "EnumItem" or menuKey == Enum.KeyCode.Unknown then
-		menuKey = Enum.KeyCode.RightShift
-	end
-	if key == menuKey then setOpen(not _G.CLL_MenuIsOpen); return end
 	local function pressed(bind)
 		if bind == nil or bind == Enum.KeyCode.Unknown then return false end
 		if typeof(bind) ~= "EnumItem" then return false end
 		if bind.EnumType == Enum.KeyCode then return key == bind end
 		if bind.EnumType == Enum.UserInputType then return input.UserInputType == bind end
 		return false
+	end
+	if pressed(Keys.Menu) or (Keys.Menu == Enum.KeyCode.Unknown and key == Enum.KeyCode.RightShift) then
+		setOpen(not _G.CLL_MenuIsOpen); return
 	end
 	
 function F.SyncAllToggles()
@@ -12922,17 +13831,20 @@ if pressed(Keys.SUK) then
 	elseif pressed(Keys.ReloadSpas) then
 		local t = GetSpas()
 		if t then pcall(InstantReload, t) end
-	elseif pressed(Keys.MenuMusic) then
-		ST.MenuMusicEnabled = not ST.MenuMusicEnabled
-		if updateMenuMusic then pcall(updateMenuMusic) end
-		if CLL_Notify then
-			CLL_Notify("???", ST.MenuMusicEnabled and "ON" or "OFF")
-		end
+
 	elseif pressed(Keys.Sky) then
 		if CLL_Notify then CLL_Notify("SKY", "removed") end
 	elseif pressed(Keys.LocalInvis) then
 		SetLocalInvis(not ST.LocalInvisEnabled)
 		F.SyncAllToggles()
+	elseif pressed(Keys.DropkickCursor) then
+		pcall(F.DropkickCursorFire)
+	elseif pressed(Keys.KickCursor) then
+		pcall(F.KickCursorFire)
+	elseif pressed(Keys.BackKickCursor) then
+		pcall(F.BackKickCursorFire)
+	elseif pressed(Keys.AutoCombo) then
+		pcall(F.AutoComboFire)
 	end
 end)
 
