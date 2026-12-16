@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v14.18 (fade + grab + kick fixes)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v14.21 (fade + grab + kick fixes)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -7485,7 +7485,10 @@ function F.applyMenuCornerRadius(r)
 					-- skip children of the small 22px icon kit; everything else
 					-- (including slider tracks/knobs) follows the corner setting
 					local inIcon = psz.X > 0 and psz.X <= 30 and psz.Y > 0 and psz.Y <= 30
-					if sz.X > 0 and sz.Y > 0 and not inIcon then
+					if o.BackgroundColor3 == Theme.Knob then
+						o.Size = UDim2.fromOffset(10, 10)
+						applyTo(o, 5)
+					elseif sz.X > 0 and sz.Y > 0 and not inIcon then
 						local rr = math.min(r, math.floor(math.min(sz.X, sz.Y) / 2))
 						applyTo(o, rr)
 					end
@@ -7918,7 +7921,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v14.18", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v14.21", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(178, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -8082,9 +8085,11 @@ local IconBuilders = {
 	Settings = function(k) local g = k.group(); for _, r in ipairs({{ 5, 8, { 3, 2 }, { 16, 8 } }, { 11, 15, { 6.5, 9 }, nil }, { 17, 11, { 4.5, 5 }, { 17.5, 5 } }}) do local y, kx, l, rt = r[1], r[2], r[3], r[4]; if l then k.bar(l[2], 2, l[1], y, 0, g) end; if rt then k.bar(rt[2], 2, rt[1], y, 0, g) end; k.disc(5, kx, y, g) end; return g end,
 	VR = function(k) k.ring(16, 10, 11, 11, 1.5); k.disc(6, 7, 11); k.disc(6, 15, 11); k.bar(2, 4, 11, 5, 0) end,
 	Spectate = function(k)
-		-- filled little person: big round body + head
-		k.disc(13, 11, 16)
-		k.disc(7, 11, 6)
+		-- filled person: wide shoulders with a centre body, head above
+		k.disc(8, 7.5, 16)
+		k.disc(8, 14.5, 16)
+		k.bar(11, 8, 11, 16, 0)
+		k.disc(6.5, 11, 6)
 	end,
 	Profile = function(k) k.ring(18, 18, 11, 11, 2); k.bar(2, 10, 9, 11, 20); k.bar(2, 10, 13, 11, -20); k.bar(5, 1.5, 11, 12, 0) end,
 }
@@ -8977,6 +8982,46 @@ function F.DropkickReal()
 			hum.JumpPower = 50
 		end)
 	end)
+end
+
+function F.SpectatePlayer(plr)
+	local cam = workspace.CurrentCamera
+	if not cam or not plr or not plr.Character then return end
+	local hum = plr.Character:FindFirstChildOfClass("Humanoid")
+	if not hum then return end
+	_G.CLL_SpectateTarget = plr
+	pcall(function()
+		cam.CameraSubject = hum
+		cam.CameraType = Enum.CameraType.Custom
+		UIS.MouseBehavior = Enum.MouseBehavior.Default
+		UIS.MouseIconEnabled = true
+	end)
+end
+function F.StopSpectate()
+	_G.CLL_SpectateTarget = nil
+	local cam = workspace.CurrentCamera
+	local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+	if cam and hum then pcall(function() cam.CameraSubject = hum end) end
+end
+do
+	RunService:BindToRenderStep("CLL_SpectateCam", (Enum.RenderPriority.Last.Value or 2000) + 400, function()
+		if ST.isUnloaded then return end
+		local p = _G.CLL_SpectateTarget
+		if not p or not p.Character then return end
+		local cam = workspace.CurrentCamera
+		local hum = p.Character:FindFirstChildOfClass("Humanoid")
+		if cam and hum then
+			if cam.CameraSubject ~= hum then pcall(function() cam.CameraSubject = hum end) end
+			if cam.CameraType ~= Enum.CameraType.Custom then pcall(function() cam.CameraType = Enum.CameraType.Custom end) end
+			if UIS.MouseBehavior ~= Enum.MouseBehavior.Default then pcall(function() UIS.MouseBehavior = Enum.MouseBehavior.Default end) end
+		end
+	end)
+end
+function F.TeleportToPlayer(plr)
+	local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+	local target = plr and plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+	if not root or not target or plr == LocalPlayer then return end
+	pcall(function() root.CFrame = CFrame.new(target.Position + Vector3.new(0, 3, 0)) * (root.CFrame - root.CFrame.Position) end)
 end
 
 function F.KickCursorFire()
@@ -10375,7 +10420,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v14.18"
+	vBuild.Text = "v14.21"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
@@ -12262,6 +12307,19 @@ function saveConfigNamed(name, overwrite)
 			end
 		end)
 		cfgStatus.Text = "autoload: " .. tostring(getAutoload() or "none") .. " | " .. #files .. " file(s)"
+		task.defer(function()
+			pcall(applyMenuFrameStrokeGradients)
+			for _, ch in ipairs(cfgList:GetChildren()) do
+				if ch:IsA("Frame") then
+					for _, b in ipairs(ch:GetChildren()) do
+						if b:IsA("TextButton") and b:GetAttribute("NoTheme") then
+							b.BackgroundColor3 = Color3.fromRGB(40, 44, 48)
+							b.TextColor3 = Color3.fromRGB(220, 220, 220)
+						end
+					end
+				end
+			end
+		end)
 	end
 
 	refreshCfgList()
