@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v14.08 (fade + grab + kick fixes)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v14.18 (fade + grab + kick fixes)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -218,7 +218,6 @@ local ST = {
 	FullbrightBrightness = 2,
 	UIOpacity = 0.1,
 	MenuCornerRadius = 18,
-	ComboKickJump = 30, ComboJumpKick = 40, ComboAfterKick = 0,
 
 	MenuGridEnabled = false,
 	MenuGridSpeed = 1,
@@ -746,7 +745,6 @@ local Keys = {
 	Sky = Enum.KeyCode.Unknown,
 	LocalInvis = Enum.KeyCode.Unknown,
 	DropkickCursor = Enum.KeyCode.Unknown,
-	AutoCombo = Enum.KeyCode.Unknown,
 	KickCursor = Enum.KeyCode.Unknown,
 	BackKickCursor = Enum.KeyCode.Unknown,
 	VRGrabRight = Enum.KeyCode.Unknown, VRGrabLeft = Enum.KeyCode.Unknown,
@@ -7920,7 +7918,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v14.08", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v14.18", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(178, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -8084,12 +8082,9 @@ local IconBuilders = {
 	Settings = function(k) local g = k.group(); for _, r in ipairs({{ 5, 8, { 3, 2 }, { 16, 8 } }, { 11, 15, { 6.5, 9 }, nil }, { 17, 11, { 4.5, 5 }, { 17.5, 5 } }}) do local y, kx, l, rt = r[1], r[2], r[3], r[4]; if l then k.bar(l[2], 2, l[1], y, 0, g) end; if rt then k.bar(rt[2], 2, rt[1], y, 0, g) end; k.disc(5, kx, y, g) end; return g end,
 	VR = function(k) k.ring(16, 10, 11, 11, 1.5); k.disc(6, 7, 11); k.disc(6, 15, 11); k.bar(2, 4, 11, 5, 0) end,
 	Spectate = function(k)
-		-- binoculars: watch / observe another player
-		k.ring(9, 11, 7.5, 11, 1.5)
-		k.ring(9, 11, 14.5, 11, 1.5)
-		k.disc(4, 7.5, 11)
-		k.disc(4, 14.5, 11)
-		k.bar(3, 2, 11, 11, 0)
+		-- filled little person: big round body + head
+		k.disc(13, 11, 16)
+		k.disc(7, 11, 6)
 	end,
 	Profile = function(k) k.ring(18, 18, 11, 11, 2); k.bar(2, 10, 9, 11, 20); k.bar(2, 10, 13, 11, -20); k.bar(5, 1.5, 11, 12, 0) end,
 }
@@ -8980,98 +8975,6 @@ function F.DropkickReal()
 			hum.PlatformStand = false
 			hum.WalkSpeed = 16
 			hum.JumpPower = 50
-		end)
-	end)
-end
-
-function F.AutoComboFire()
-	-- Kick -> jump -> kick, with independently configurable delays (ms).
-	if _G.CLL_ComboBusy then return end
-	_G.CLL_ComboBusy = true
-	task.spawn(function()
-		pcall(function()
-			if not SwingRemote or not SwingRemote.Parent then
-				local r = ReplicatedStorage:FindFirstChild("Remotes")
-				SwingRemote = r and (r:FindFirstChild("Swing") or r:FindFirstChild("swing"))
-			end
-			if not SwingRemote then return end
-			local char = LocalPlayer.Character
-			local hum = char and char:FindFirstChildOfClass("Humanoid")
-			if not hum or hum.Health <= 0 then return end
-			pcall(function() SwingRemote:FireServer("Kick") end)
-			task.wait(math.max(0, tonumber(ST.ComboKickJump) or 30) / 1000)
-			pcall(function()
-				hum.Jump = true
-				hum:ChangeState(Enum.HumanoidStateType.Jumping)
-			end)
-			pcall(function()
-				local rt = char:FindFirstChild("HumanoidRootPart")
-				if rt then
-					local v = rt.AssemblyLinearVelocity
-					rt.AssemblyLinearVelocity = Vector3.new(v.X, math.max(v.Y, 55), v.Z)
-				end
-			end)
-			task.wait(math.max(0, tonumber(ST.ComboJumpKick) or 40) / 1000)
-			pcall(function() SwingRemote:FireServer("Kick") end)
-			local tail = tonumber(ST.ComboAfterKick) or 0
-			if tail > 0 then task.wait(tail / 1000) end
-		end)
-		_G.CLL_ComboBusy = false
-	end)
-end
-
-function F.SpectatePlayer(plr)
-	local cam = workspace.CurrentCamera
-	if not cam or not plr or not plr.Character then return end
-	local hum = plr.Character:FindFirstChildOfClass("Humanoid")
-	if not hum then return end
-	_G.CLL_SpectateTarget = plr
-	pcall(function()
-		cam.CameraSubject = hum
-		cam.CameraType = Enum.CameraType.Custom
-		UIS.MouseBehavior = Enum.MouseBehavior.Default
-		UIS.MouseIconEnabled = true
-	end)
-end
-function F.StopSpectate()
-	_G.CLL_SpectateTarget = nil
-	local cam = workspace.CurrentCamera
-	local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
-	if cam and hum then pcall(function() cam.CameraSubject = hum end) end
-end
-do
-	RunService:BindToRenderStep("CLL_SpectateCam", (Enum.RenderPriority.Last.Value or 2000) + 400, function()
-		if ST.isUnloaded then return end
-		local p = _G.CLL_SpectateTarget
-		if not p or not p.Character then return end
-		local cam = workspace.CurrentCamera
-		local hum = p.Character:FindFirstChildOfClass("Humanoid")
-		if cam and hum then
-			if cam.CameraSubject ~= hum then pcall(function() cam.CameraSubject = hum end) end
-			if cam.CameraType ~= Enum.CameraType.Custom then pcall(function() cam.CameraType = Enum.CameraType.Custom end) end
-		if UIS.MouseBehavior ~= Enum.MouseBehavior.Default then
-			pcall(function() UIS.MouseBehavior = Enum.MouseBehavior.Default end)
-		end
-		end
-	end)
-end
-function F.TeleportToPlayer(plr)
-	local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-	local target = plr and plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
-	if not root or not target or plr == LocalPlayer then return end
-	local cam = workspace.CurrentCamera
-	local savedRot = cam and (cam.CFrame - cam.CFrame.Position)
-	local oldPos = root.Position
-	pcall(function() root.CFrame = CFrame.new(target.Position + Vector3.new(0, 3, 0)) * (root.CFrame - root.CFrame.Position) end)
-	pcall(function()
-		if not cam or not savedRot then return end
-		local delta = root.Position - oldPos
-		cam.CFrame = CFrame.new(cam.CFrame.Position + delta) * savedRot
-		local frames, conn = 0, nil
-		conn = RunService.RenderStepped:Connect(function()
-			frames += 1
-			if ST.isUnloaded or frames > 5 then if conn then conn:Disconnect() end return end
-			cam.CFrame = CFrame.new(cam.CFrame.Position) * savedRot
 		end)
 	end)
 end
@@ -10053,8 +9956,21 @@ function buildSpectate()
 	local panel = new("Frame", { Size = UDim2.new(1, -24, 1, -48), Position = UDim2.fromOffset(12, 12), BackgroundColor3 = Theme.Panel, Parent = pages.Spectate }, { corner(12), stroke() })
 	panel:SetAttribute("CLL_ThemeRole", "panel")
 	label({ Text = "SPECTATE / TELEPORT", Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(260, 20), Position = UDim2.fromOffset(14, 12), Parent = panel })
+	local stopBtn = new("TextButton", {
+		Text = "Stop Spectate",
+		Font = Enum.Font.GothamBold,
+		TextSize = 11,
+		TextColor3 = Color3.fromRGB(255, 120, 130),
+		AutoButtonColor = false,
+		Size = UDim2.fromOffset(116, 24),
+		Position = UDim2.fromOffset(282, 4),
+		BackgroundColor3 = Theme.Off,
+		Parent = panel,
+	}, { corner(6), stroke() })
+	stopBtn.MouseButton1Click:Connect(function() F.StopSpectate() end)
 	local list = new("ScrollingFrame", { Size = UDim2.new(1, -16, 1, -44), Position = UDim2.fromOffset(8, 36), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 2, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, Parent = panel }, { new("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }) })
 	local function refresh()
+	task.defer(function() if applyMenuFrameStrokeGradients then pcall(applyMenuFrameStrokeGradients) end end)
 		for _, o in ipairs(list:GetChildren()) do if o:IsA("Frame") then o:Destroy() end end
 		for i, plr in ipairs(Players:GetPlayers()) do
 			if plr ~= LocalPlayer then
@@ -10134,6 +10050,7 @@ function buildTarget()
 	local list = new("ScrollingFrame", { Size = UDim2.new(1, -16, 1, -118), Position = UDim2.fromOffset(8, 112), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 3, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, Parent = right }, { new("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }), new("UIPadding", { PaddingTop = UDim.new(0, 4), PaddingBottom = UDim.new(0, 6), PaddingLeft = UDim.new(0, 4), PaddingRight = UDim.new(0, 4) }) })
 	local rows = {}
 	local function refreshList()
+	task.defer(function() if applyMenuFrameStrokeGradients then pcall(applyMenuFrameStrokeGradients) end end)
 		for _, r in pairs(rows) do if r.frame then r.frame:Destroy() end end
 		table.clear(rows); local q = string.lower(search.Text or ""); local arr = {}
 		for _, p in ipairs(Players:GetPlayers()) do
@@ -10190,21 +10107,6 @@ function buildKeybinds()
 	local panel = new("Frame", { Size = UDim2.new(1, -24, 1, -48), Position = UDim2.fromOffset(12, 12), BackgroundColor3 = Theme.Panel, Parent = pages.Keybinds }, { corner(12), stroke() })
 	panel:SetAttribute("CLL_ThemeRole", "panel")
 	label({ Text = "KEYBINDS", Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(200, 20), Position = UDim2.fromOffset(14, 12), Parent = panel })
-local comboPanel = new("Frame", {
-		Name = "CLL_ComboSettings",
-		Size = UDim2.fromOffset(240, 188),
-		Position = UDim2.new(1, -250, 0, 40),
-		BackgroundColor3 = Theme.Panel,
-		BorderSizePixel = 0,
-		Visible = false,
-		ZIndex = 20,
-		Parent = panel,
-	}, { corner(10), stroke() })
-	comboPanel:SetAttribute("CLL_ThemeRole", "panel")
-	label({ Text = "AUTO COMBO (ms)", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Accent, Size = UDim2.new(1, -8, 0, 20), Position = UDim2.fromOffset(8, 4), Parent = comboPanel })
-	slider(comboPanel, 30, "Kick > Jump", 0, 600, ST.ComboKickJump or 30, 1, function(v) ST.ComboKickJump = v end, function() return ST.ComboKickJump or 30 end)
-	slider(comboPanel, 82, "Jump > Kick", 0, 600, ST.ComboJumpKick or 40, 1, function(v) ST.ComboJumpKick = v end, function() return ST.ComboJumpKick or 40 end)
-	slider(comboPanel, 134, "After Kick", 0, 400, ST.ComboAfterKick or 0, 1, function(v) ST.ComboAfterKick = v end, function() return ST.ComboAfterKick or 0 end)
 	local list = new("ScrollingFrame", { Size = UDim2.new(1, -16, 1, -44), Position = UDim2.fromOffset(8, 36), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 2, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, Parent = panel }, { new("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }), new("UIPadding", { PaddingTop = UDim.new(0, 4), PaddingBottom = UDim.new(0, 8), PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6) }) })
 	local bindRows = {
 		{ "Menu", "Menu" }, { "SUK", "SUK" }, { "No Recoil", "NoRecoil" }, { "Anti-CC", "AntiCC" },
@@ -10212,7 +10114,7 @@ local comboPanel = new("Frame", {
 		{ "Heal", "Heal" }, { "Silent Aim", "SilentAim" }, { "China Hat", "ChinaHat" }, { "Wings", "Wings" }, { "Anti-Lag", "AntiLag" }, { "Spin", "Spin" },
         { "Teleport Heal", "TeleportHeal" }, { "Teleport Cursor", "TeleportCursor" }, { "Reload Spas", "ReloadSpas" },
 { "Invis", "LocalInvis" }, { "Dropkick Cursor", "DropkickCursor" }, { "Kick", "KickCursor" }, { "Backkick", "BackKickCursor" },
-		{ "Grab Teleport R", "VRGrabRight" }, { "Grab Teleport L", "VRGrabLeft" }, { "Auto Combo", "AutoCombo" },
+		{ "Grab Teleport R", "VRGrabRight" }, { "Grab Teleport L", "VRGrabLeft" },
 	}
 	_G.CLL_BindTitles = _G.CLL_BindTitles or {}
 	for i, item in ipairs(bindRows) do
@@ -10221,13 +10123,9 @@ local comboPanel = new("Frame", {
 		local row = new("Frame", { Size = UDim2.new(1, 0, 0, 34), BackgroundColor3 = Theme.Row, BackgroundTransparency = 0.25, LayoutOrder = i, Parent = list }, { corner(6) })
 		label({ Text = title, Font = Enum.Font.Gotham, TextSize = 14, Size = UDim2.new(1, -120, 1, 0), Position = UDim2.fromOffset(12, 0), Parent = row })
 		local cur = Keys[keyName]
-		local bx = (keyName == "AutoCombo") and -146 or -110
+		local bx = -110
 		local btn = new("TextButton", { Text = (cur and cur ~= Enum.KeyCode.Unknown) and cur.Name or "None", Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Theme.Text, AutoButtonColor = false, Size = UDim2.fromOffset(100, 24), Position = UDim2.new(1, bx, 0.5, -12), BackgroundColor3 = Theme.Off, Parent = row }, { corner(6), stroke() })
 		btn.MouseButton1Click:Connect(function() btn.Text = "..."; ST.isBinding = true; bindTarget = { btn = btn, keyName = keyName } end)
-		if keyName == "AutoCombo" then
-			local setBtn = new("TextButton", { Text = "Set", Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = Theme.Accent, AutoButtonColor = false, Size = UDim2.fromOffset(30, 24), Position = UDim2.new(1, -38, 0.5, -12), BackgroundColor3 = Theme.Off, Parent = row }, { corner(6), stroke() })
-			setBtn.MouseButton1Click:Connect(function() comboPanel.Visible = not comboPanel.Visible end)
-		end
 		UI_BindLabels[keyName] = btn
 	end
 end
@@ -10477,7 +10375,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v14.08"
+	vBuild.Text = "v14.18"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
@@ -11540,6 +11438,7 @@ pcall(function() if watermarkMain then watermarkMain:Destroy() end end)
 		end
 		return {
 			version = 4,
+			cornerRadius = ST.MenuCornerRadius or 18,
 			st = stDump,
 			antiCCFlags = antiFlags,
 			hitboxTargets = hbTargets,
@@ -11677,6 +11576,10 @@ for k, v in pairs(ESP_Config) do CFG_DEFAULT_ESP[k] = v end
 for k, v in pairs(Hitbox_Config) do CFG_DEFAULT_HB[k] = v end
 for k, v in pairs(Theme) do CFG_DEFAULT_THEME[k] = v end
 
+local CFG_D_KILL, CFG_D_GUNS, CFG_D_SKY, CFG_D_ANIM, CFG_D_ANTI = CustomKillSoundId, {}, SkyColor, AnimName, {}
+for k, v in pairs(CustomGunSoundIds or {}) do CFG_D_GUNS[k] = v end
+for k, v in pairs(AntiCC_Flags or {}) do CFG_D_ANTI[k] = v end
+
 function applyConfig(data)
 		-- FULL RESET: a newly loaded config must not inherit anything from the previous one
 		for k in pairs(ST) do
@@ -11690,6 +11593,13 @@ function applyConfig(data)
 		for k in pairs(Hitbox_Config) do Hitbox_Config[k] = CFG_DEFAULT_HB[k] end
 		for k in pairs(Theme) do Theme[k] = CFG_DEFAULT_THEME[k] end
 		table.clear(FriendsList); table.clear(Whitelist)
+		CustomKillSoundId = CFG_D_KILL
+		table.clear(CustomGunSoundIds)
+		for k, v in pairs(CFG_D_GUNS) do CustomGunSoundIds[k] = v end
+		SkyColor = CFG_D_SKY
+		AnimName = CFG_D_ANIM
+		table.clear(AntiCC_Flags)
+		for k, v in pairs(CFG_D_ANTI) do AntiCC_Flags[k] = v end
 		if type(data) ~= "table" then return end
 		-- full ST table (v3) — only known ST keys; never invent fields; never start freezers
 		if type(data.st) == "table" then
@@ -11867,6 +11777,7 @@ function applyConfig(data)
 				HandTrailParts = {}
 			end
 		end)
+		if type(data.cornerRadius) == "number" then pcall(F.applyMenuCornerRadius, data.cornerRadius) end
 		if type(data.menuLook) == "table" then
 			local m = data.menuLook
 			local function col(key, stkey)
@@ -11923,9 +11834,6 @@ function applyConfig(data)
 		pcall(function()
 			for _, fn in ipairs(UI_SliderHooks or {}) do pcall(fn) end
 		end)
-		ST.HitSoundEnabled = false
-		ST.CustomKillSoundEnabled = false
-		ST.CustomGunSoundsEnabled = false
 		if data.killHL ~= nil then ST.KillHighlightEnabled = data.killHL end
 		if data.killHLDur then ST.KillHighlightDuration = data.killHLDur end
 		if data.killHLFade then ST.KillHighlightFade = data.killHLFade end
@@ -12278,6 +12186,7 @@ function saveConfigNamed(name, overwrite)
 	rY += 150
 
 	function refreshCfgList()
+	task.defer(function() if applyMenuFrameStrokeGradients then pcall(applyMenuFrameStrokeGradients) end end)
 		for _, ch in ipairs(cfgList:GetChildren()) do
 			if ch:IsA("Frame") or ch:IsA("TextButton") then ch:Destroy() end
 		end
@@ -13621,23 +13530,7 @@ function TeleportToCursor()
 	end
 	if not pos then return end
 	-- keep facing: CFrame.new() alone snaps rotation to default and breaks the camera
-	local cam = workspace.CurrentCamera
-	local savedRot = cam and (cam.CFrame - cam.CFrame.Position) or nil
-	local oldPos = root.Position
 	root.CFrame = CFrame.new(pos + Vector3.new(0, 3.2, 0)) * (root.CFrame - root.CFrame.Position)
-	pcall(function() VR_Cam_Rotation = root.CFrame.Rotation end)
-	pcall(function()
-		if not cam or not savedRot then return end
-		pcall(function() VR_Cam_Rotation = savedRot end)
-		local delta = root.Position - oldPos
-		cam.CFrame = CFrame.new(cam.CFrame.Position + delta) * savedRot
-		local frames, conn = 0, nil
-		conn = RunService.RenderStepped:Connect(function()
-			frames += 1
-			if ST.isUnloaded or frames > 5 then if conn then conn:Disconnect() end return end
-			cam.CFrame = CFrame.new(cam.CFrame.Position) * savedRot
-		end)
-	end)
 
 	root.AssemblyLinearVelocity = Vector3.zero
 	root.AssemblyAngularVelocity = Vector3.zero
@@ -13659,23 +13552,7 @@ function TeleportToHeal()
 	end
 	if not brick then return end
 	local pos = brick.Position + Vector3.new(0, 3.5, 0)
-	local cam = workspace.CurrentCamera
-	local savedRot = cam and (cam.CFrame - cam.CFrame.Position) or nil
-	local oldPos = root.Position
 	root.CFrame = CFrame.new(pos) * (root.CFrame - root.CFrame.Position)
-	pcall(function() VR_Cam_Rotation = root.CFrame.Rotation end)
-	pcall(function()
-		if not cam or not savedRot then return end
-		pcall(function() VR_Cam_Rotation = savedRot end)
-		local delta = root.Position - oldPos
-		cam.CFrame = CFrame.new(cam.CFrame.Position + delta) * savedRot
-		local frames, conn = 0, nil
-		conn = RunService.RenderStepped:Connect(function()
-			frames += 1
-			if ST.isUnloaded or frames > 5 then if conn then conn:Disconnect() end return end
-			cam.CFrame = CFrame.new(cam.CFrame.Position) * savedRot
-		end)
-	end)
 
 	root.AssemblyLinearVelocity = Vector3.zero
 end
@@ -13852,8 +13729,6 @@ if pressed(Keys.SUK) then
 		pcall(F.KickCursorFire)
 	elseif pressed(Keys.BackKickCursor) then
 		pcall(F.BackKickCursorFire)
-	elseif pressed(Keys.AutoCombo) then
-		pcall(F.AutoComboFire)
 	end
 end)
 
