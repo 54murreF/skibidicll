@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v14.26 (fade + grab + kick fixes)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v14.27 (fade + grab + kick fixes)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -7489,7 +7489,9 @@ function F.applyMenuCornerRadius(r)
 					-- skip children of the small 22px icon kit; everything else
 					-- (including slider tracks/knobs) follows the corner setting
 					local inIcon = psz.X > 0 and psz.X <= 30 and psz.Y > 0 and psz.Y <= 30
-					if o.BackgroundColor3 == Theme.Knob then
+					if o:GetAttribute("CLL_ToggleKnob") then
+						applyTo(o, 9)
+					elseif o.BackgroundColor3 == Theme.Knob then
 						o.Size = UDim2.fromOffset(10, 10)
 						applyTo(o, 5)
 					elseif sz.X > 0 and sz.Y > 0 and not inIcon then
@@ -7925,7 +7927,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v14.26", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v14.27", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(178, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -8337,14 +8339,32 @@ end
 local PAD = 20
 function divider(parent, y) return new("Frame", { Size = UDim2.new(1, -PAD * 2, 0, 1), Position = UDim2.fromOffset(PAD, y), BackgroundColor3 = Theme.Stroke, BorderSizePixel = 0, Parent = parent }) end
 
+local pulseState = {}
 function CLL_PulseBtn(btn)
 	if not btn then return end
 	pcall(function()
-		local old = btn.BackgroundColor3
-		local txt = btn.TextColor3
-		TweenService:Create(btn, TweenInfo.new(0.12), { BackgroundColor3 = Theme.Accent, TextColor3 = Color3.new(1, 1, 1) }):Play()
+		local st = pulseState[btn] or {}
+		pulseState[btn] = st
+		local base = st.base
+		if not base or typeof(base) ~= "Color3" then
+			base = btn.BackgroundColor3
+			st.base = base
+		end
+		local baseTxt = st.baseTxt or btn.TextColor3
+		st.baseTxt = baseTxt
+		if st.up then st.up:Cancel() end
+		if st.down then st.down:Cancel() end
+		btn.BackgroundColor3 = base
+		btn.TextColor3 = baseTxt
+		st.up = TweenService:Create(btn, TweenInfo.new(0.12), {
+			BackgroundColor3 = Theme.Accent, TextColor3 = Color3.new(1, 1, 1)
+		})
+		st.up:Play()
+		st.down = TweenService:Create(btn, TweenInfo.new(0.42, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			BackgroundColor3 = base, TextColor3 = baseTxt
+		})
 		task.delay(0.14, function()
-			TweenService:Create(btn, TweenInfo.new(0.42, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundColor3 = old, TextColor3 = txt }):Play()
+			if st.down then st.down:Play() end
 		end)
 	end)
 end
@@ -8375,6 +8395,7 @@ function toggle(parent, cy, text, cb, initial, getState, desc)
 		Size = UDim2.fromOffset(18, 18), Position = UDim2.fromOffset(3, 3),
 		BackgroundColor3 = Theme.Bg, Parent = sw
 	}, { corner(9) })
+	knob:SetAttribute("CLL_ToggleKnob", true)
 	local strokeObj = sw:FindFirstChildOfClass("UIStroke")
 	if strokeObj then
 		strokeObj.Name = "CLL_ToggleStroke"
@@ -10454,7 +10475,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v14.26"
+	vBuild.Text = "v14.27"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
