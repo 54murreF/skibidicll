@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v14.21 (fade + grab + kick fixes)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v14.26 (fade + grab + kick fixes)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -4133,7 +4133,11 @@ local function fadeWatchPart(p)
 			if ST.isUnloaded or not ST.VREnabled or ST.LocalInvisEnabled or not p.Parent then return end
 			local want = VR_FADE_KEEP[p.Name] and 0 or 0.9
 			if p.LocalTransparencyModifier ~= want then
-				p.LocalTransparencyModifier = want
+				task.defer(function()
+					if p.Parent and p.LocalTransparencyModifier ~= want then
+						p.LocalTransparencyModifier = want
+					end
+				end)
 			end
 		end)
 	end)
@@ -7921,7 +7925,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v14.21", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v14.26", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(178, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -8085,10 +8089,10 @@ local IconBuilders = {
 	Settings = function(k) local g = k.group(); for _, r in ipairs({{ 5, 8, { 3, 2 }, { 16, 8 } }, { 11, 15, { 6.5, 9 }, nil }, { 17, 11, { 4.5, 5 }, { 17.5, 5 } }}) do local y, kx, l, rt = r[1], r[2], r[3], r[4]; if l then k.bar(l[2], 2, l[1], y, 0, g) end; if rt then k.bar(rt[2], 2, rt[1], y, 0, g) end; k.disc(5, kx, y, g) end; return g end,
 	VR = function(k) k.ring(16, 10, 11, 11, 1.5); k.disc(6, 7, 11); k.disc(6, 15, 11); k.bar(2, 4, 11, 5, 0) end,
 	Spectate = function(k)
-		-- filled person: wide shoulders with a centre body, head above
-		k.disc(8, 7.5, 16)
-		k.disc(8, 14.5, 16)
-		k.bar(11, 8, 11, 16, 0)
+		-- filled person: tightly overlapping discs form one smooth body + head
+		k.disc(10, 8, 16)
+		k.disc(10, 11, 16)
+		k.disc(10, 14, 16)
 		k.disc(6.5, 11, 6)
 	end,
 	Profile = function(k) k.ring(18, 18, 11, 11, 2); k.bar(2, 10, 9, 11, 20); k.bar(2, 10, 13, 11, -20); k.bar(5, 1.5, 11, 12, 0) end,
@@ -8333,6 +8337,18 @@ end
 local PAD = 20
 function divider(parent, y) return new("Frame", { Size = UDim2.new(1, -PAD * 2, 0, 1), Position = UDim2.fromOffset(PAD, y), BackgroundColor3 = Theme.Stroke, BorderSizePixel = 0, Parent = parent }) end
 
+function CLL_PulseBtn(btn)
+	if not btn then return end
+	pcall(function()
+		local old = btn.BackgroundColor3
+		local txt = btn.TextColor3
+		TweenService:Create(btn, TweenInfo.new(0.12), { BackgroundColor3 = Theme.Accent, TextColor3 = Color3.new(1, 1, 1) }):Play()
+		task.delay(0.14, function()
+			TweenService:Create(btn, TweenInfo.new(0.42, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundColor3 = old, TextColor3 = txt }):Play()
+		end)
+	end)
+end
+
 function toggle(parent, cy, text, cb, initial, getState, desc)
 	-- title + switch on one row; optional dim desc under title
 	if text ~= "" then label({ Text = text, Size = UDim2.new(1, -90, 0, 20), Position = UDim2.fromOffset(PAD, cy), Parent = parent }) end
@@ -8391,6 +8407,15 @@ function toggle(parent, cy, text, cb, initial, getState, desc)
 	sw.MouseButton1Click:Connect(function()
 		state = not state
 		paint(true)
+		pcall(function()
+			if strokeObj then
+				local c = strokeObj.Color
+				TweenService:Create(strokeObj, TweenInfo.new(0.12), { Color = Theme.Accent, Thickness = 2.2 }):Play()
+				task.delay(0.14, function()
+					TweenService:Create(strokeObj, TweenInfo.new(0.38, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Color = c, Thickness = 1 }):Play()
+				end)
+			end
+		end)
 		if cb then cb(state) end
 	end)
 	render(); subscribeTheme(render)
@@ -8503,6 +8528,15 @@ function makeMiniToggle(parent, initial, cb)
 	sw.MouseButton1Click:Connect(function()
 		state = not state
 		paint(true)
+		pcall(function()
+			if strokeObj then
+				local c = strokeObj.Color
+				TweenService:Create(strokeObj, TweenInfo.new(0.12), { Color = Theme.Accent, Thickness = 2.2 }):Play()
+				task.delay(0.14, function()
+					TweenService:Create(strokeObj, TweenInfo.new(0.38, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Color = c, Thickness = 1 }):Play()
+				end)
+			end
+		end)
 		if cb then cb(state) end
 	end)
 	render()
@@ -10012,7 +10046,7 @@ function buildSpectate()
 		BackgroundColor3 = Theme.Off,
 		Parent = panel,
 	}, { corner(6), stroke() })
-	stopBtn.MouseButton1Click:Connect(function() F.StopSpectate() end)
+	stopBtn.MouseButton1Click:Connect(function() CLL_PulseBtn(stopBtn); F.StopSpectate() end)
 	local list = new("ScrollingFrame", { Size = UDim2.new(1, -16, 1, -44), Position = UDim2.fromOffset(8, 36), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 2, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, Parent = panel }, { new("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }) })
 	local function refresh()
 	task.defer(function() if applyMenuFrameStrokeGradients then pcall(applyMenuFrameStrokeGradients) end end)
@@ -10023,9 +10057,9 @@ function buildSpectate()
 				label({ Text = plr.DisplayName or plr.Name, Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Text, Size = UDim2.new(1, -170, 0, 20), Position = UDim2.fromOffset(12, 2), Parent = row })
 				label({ Text = "@" .. tostring(plr.Name), Font = Enum.Font.Gotham, TextSize = 10, TextColor3 = Theme.Dim, Size = UDim2.new(1, -170, 0, 14), Position = UDim2.fromOffset(12, 22), Parent = row })
 				local watch = new("TextButton", { Text = "Watch", Font = Enum.Font.GothamMedium, TextSize = 11, TextColor3 = Theme.Text, AutoButtonColor = false, Size = UDim2.fromOffset(70, 26), Position = UDim2.new(1, -160, 0.5, -13), BackgroundColor3 = Theme.Off, Parent = row }, { corner(5), stroke() })
-				watch.MouseButton1Click:Connect(function() F.SpectatePlayer(plr) end)
+				watch.MouseButton1Click:Connect(function() CLL_PulseBtn(watch); F.SpectatePlayer(plr) end)
 				local tp = new("TextButton", { Text = "TP", Font = Enum.Font.GothamMedium, TextSize = 11, TextColor3 = Theme.Text, AutoButtonColor = false, Size = UDim2.fromOffset(54, 26), Position = UDim2.new(1, -82, 0.5, -13), BackgroundColor3 = Theme.Off, Parent = row }, { corner(5), stroke() })
-				tp.MouseButton1Click:Connect(function() F.TeleportToPlayer(plr) end)
+				tp.MouseButton1Click:Connect(function() CLL_PulseBtn(tp); F.TeleportToPlayer(plr) end)
 			end
 		end
 	end
@@ -10420,7 +10454,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v14.21"
+	vBuild.Text = "v14.26"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
@@ -13294,54 +13328,60 @@ do
 		BackgroundColor3 = Theme.Panel, BorderSizePixel = 0, Visible = false, ZIndex = 50, Parent = window,
 	}, { corner(10), stroke() })
 	local function clearResults()
-		for _, o in ipairs(resultsFrame:GetChildren()) do
-			if o:IsA("GuiObject") then o:Destroy() end
-		end
+	for _, o in ipairs(resultsFrame:GetChildren()) do
+		if o:IsA("GuiObject") then o:Destroy() end
 	end
-	local function clickToggle(title, tab)
-		local page = pages[tab]
-		if not page then return end
-		for _, o in ipairs(page:GetDescendants()) do
-			if o:IsA("TextButton") and o.Size == UDim2.fromOffset(42, 24) then
-				local par = o.Parent
-				if par then
-					for _, sib in ipairs(par:GetChildren()) do
-						if sib:IsA("TextLabel") and sib.Text == title then
-							pcall(function() o.MouseButton1Click:Fire() end)
-							return
-						end
-					end
-				end
+end
+
+local function flashFeature(title, tab)
+	local page = pages[tab]
+	if not page then return end
+	for _, o in ipairs(page:GetDescendants()) do
+		if o:IsA("TextLabel") and o.Text == title then
+			local row = o.Parent
+			if row and row:IsA("GuiObject") then
+				pcall(function()
+					local old = row.BackgroundColor3
+					TweenService:Create(row, TweenInfo.new(0.16), { BackgroundColor3 = Theme.Accent }):Play()
+					task.delay(0.18, function()
+						TweenService:Create(row, TweenInfo.new(0.7, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundColor3 = old }):Play()
+					end)
+				end)
 			end
+			return
 		end
 	end
+end
+
 	searchBox:GetPropertyChangedSignal("Text"):Connect(function()
 		clearResults()
-		local q = string.lower(searchBox.Text)
-		if #q < 2 then resultsFrame.Visible = false return end
-		local found, seen = {}, {}
-		for name, page in pairs(pages) do
-			for _, o in ipairs(page:GetDescendants()) do
-				if (o:IsA("TextLabel") or o:IsA("TextButton")) and o.Text and o.Text ~= ""
-					and (o.TextSize or 12) >= 12 and #o.Text <= 34
-					and not o.Text:find("\n", 1, true) and not o.Text:find(" - ", 1, true)
-					and not o.Text:find("@", 1, true) and not o.Text:find("·", 1, true) then
-					local txt = string.lower(o.Text)
-					if txt:find(q, 1, true) and not seen[o.Text] then
-						seen[o.Text] = true
-						found[#found + 1] = { title = o.Text, tab = name }
-					end
+		local function norm(s)
+		return string.lower(tostring(s or "")):gsub("[%s%-%_%.%/]", "")
+	end
+	local q = norm(searchBox.Text)
+	if #q < 2 then resultsFrame.Visible = false return end
+	local found, seen = {}, {}
+	for name, page in pairs(pages) do
+		for _, o in ipairs(page:GetDescendants()) do
+			if (o:IsA("TextLabel") or o:IsA("TextButton")) and o.Text and o.Text ~= ""
+				and (o.TextSize or 12) >= 12 and #o.Text <= 34
+				and not o.Text:find("\n", 1, true)
+				and not o.Text:find("@", 1, true) then
+				local txt = norm(o.Text)
+				local key = txt .. "|" .. name
+				if txt:find(q, 1, true) and not seen[key] then
+					seen[key] = true
+					found[#found + 1] = { title = o.Text, tab = name }
 				end
 			end
 		end
-		for i, r in ipairs(found) do
+	end
+	for i, r in ipairs(found) do
 			if i > 8 then break end
 			local row = new("Frame", { Size = UDim2.new(1, -12, 0, 25), Position = UDim2.fromOffset(6, (i - 1) * 28), BackgroundTransparency = 1, Parent = resultsFrame })
-			label({ Text = r.title .. "  ·  " .. r.tab, Font = Enum.Font.Gotham, TextSize = 10, TextColor3 = Theme.Text, Size = UDim2.new(1, -84, 1, 0), Parent = row })
-			local tg = new("TextButton", { Text = "T", Font = Enum.Font.GothamBold, TextSize = 10, TextColor3 = Theme.Text, AutoButtonColor = false, Size = UDim2.fromOffset(22, 20), Position = UDim2.new(1, -64, 0.5, -10), BackgroundColor3 = Theme.Off, Parent = row }, { corner(4) })
-			tg.MouseButton1Click:Connect(function() clickToggle(r.title, r.tab) end)
+			label({ Text = r.title .. "  ·  " .. r.tab, Font = Enum.Font.Gotham, TextSize = 10, TextColor3 = Theme.Text, Size = UDim2.new(1, -50, 1, 0), Parent = row })
 			local go = new("TextButton", { Text = "Go", Font = Enum.Font.GothamMedium, TextSize = 10, TextColor3 = Theme.Accent, AutoButtonColor = false, Size = UDim2.fromOffset(36, 20), Position = UDim2.new(1, -38, 0.5, -10), BackgroundColor3 = Theme.Off, Parent = row }, { corner(4) })
-			go.MouseButton1Click:Connect(function() selectTab(r.tab); resultsFrame.Visible = false; searchBox.Text = "" end)
+			go.MouseButton1Click:Connect(function() selectTab(r.tab); flashFeature(r.title, r.tab); resultsFrame.Visible = false; searchBox.Text = "" end)
 		end
 		if #found == 0 then
 			label({ Text = "Nothing found", Font = Enum.Font.Gotham, TextSize = 11, TextColor3 = Theme.Dim, Size = UDim2.new(1, -12, 0, 24), Position = UDim2.fromOffset(6, 4), Parent = resultsFrame })
