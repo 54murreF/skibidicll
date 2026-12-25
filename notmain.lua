@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v15.81 (ghost no-query + tool drop soft fix)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v15.95 (ghost no-query + tool drop soft fix)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -514,7 +514,7 @@ function F.playLocalSound(soundId, volume, name)
 			-- wait until loaded (max 2s)
 			local t0 = os.clock()
 			while s.TimeLength <= 0 and (os.clock() - t0) < 2 do
-				task.wait(0.05)
+				task.wait(0.03)
 			end
 			s:Play()
 			s.Ended:Connect(function()
@@ -1957,7 +1957,7 @@ function EnsureSpasEquipped()
 					pcall(fireproximityprompt, prompt, 1)
 				end
 				pcall(function() prompt:InputHoldBegin() end)
-				task.wait(0.05)
+				task.wait(0.03)
 				pcall(function() prompt:InputHoldEnd() end)
 			end
 			-- some tables use ClickDetector / TouchInterest
@@ -2142,7 +2142,7 @@ function InstantReload(tool)
 				end
 				-- NEVER force max: if the server refused shells, those rounds
 				-- were fake. Wait for replication and use the real count.
-				task.wait(0.05)
+				task.wait(0.03)
 				ReloadRemote:InvokeServer(tool, "Stop Reload")
 				task.wait(0.12)
 				pcall(function()
@@ -3522,10 +3522,11 @@ function createESP(player)
 	return data
 end
 
-RunService.RenderStepped:Connect(function()
-	local espNow = os.clock()
-	if espNow - (ST._espLastAt or 0) < (1 / 65) then return end
-	ST._espLastAt = espNow
+RunService.RenderStepped:Connect(function(dt)
+	ST._espAcc = (ST._espAcc or 0) + (tonumber(dt) or 0)
+	if ST._espAcc < (1 / 65) then return end
+	ST._espAcc = 0
+	_G.CLL_ESP_Ticks = (_G.CLL_ESP_Ticks or 0) + 1
 	if ST.isUnloaded or (not ESP_Config.Enabled and not ST.HighlightChamsEnabled) then
 		-- ESP off: clear every leftover GuiObject/Highlight so nothing stays on screen
 		for _, data in pairs(ESP_Cache) do
@@ -3541,7 +3542,12 @@ RunService.RenderStepped:Connect(function()
 		end
 		return
 	end
-	if not ESPGui then ESPGui = Instance.new("ScreenGui", LocalPlayer:WaitForChild("PlayerGui")); ESPGui.Name = "CLL_ESP"; ESPGui.ResetOnSpawn = false; ESPGui.IgnoreGuiInset = true end
+	if not ESPGui or ESPGui.Parent == nil then
+		ESPGui = Instance.new("ScreenGui", LocalPlayer:WaitForChild("PlayerGui"))
+		ESPGui.Name = "CLL_ESP"; ESPGui.ResetOnSpawn = false; ESPGui.IgnoreGuiInset = true
+		ESPGui.DisplayOrder = 100; ESPGui.Enabled = true
+		table.clear(ESP_Cache)
+	end
 	local cam = workspace.CurrentCamera
 	if not cam then return end
 	for _, v in ipairs(Players:GetPlayers()) do
@@ -3847,15 +3853,20 @@ function hookCharHitbox(p)
 		local hum = char:WaitForChild("Humanoid", 5)
 		if hum then
 			hum.Died:Connect(function()
-				restoreHitbox(char, char:FindFirstChild("Head"), char:FindFirstChild("HumanoidRootPart"))
+				if char and char.Parent then
+					restoreHitbox(char, char:FindFirstChild("Head"), char:FindFirstChild("HumanoidRootPart"))
+				end
 			end)
 		end
 	end)
 	if p.Character then
-		local hum = p.Character:FindFirstChildOfClass("Humanoid")
+		local charNow = p.Character
+		local hum = charNow:FindFirstChildOfClass("Humanoid")
 		if hum then
 			hum.Died:Connect(function()
-				restoreHitbox(p.Character, p.Character:FindFirstChild("Head"), p.Character:FindFirstChild("HumanoidRootPart"))
+				if charNow and charNow.Parent then
+					restoreHitbox(charNow, charNow:FindFirstChild("Head"), charNow:FindFirstChild("HumanoidRootPart"))
+				end
 			end)
 		end
 	end
@@ -4758,7 +4769,7 @@ function setVREnabled(on, fromUser)
 					end
 					VR_Cam_Rotation = CFrame.Angles(0, 0, 0)
 				end)
-				task.wait(0.05)
+				task.wait(0.03)
 			end
 		end)
 	end
@@ -7222,6 +7233,30 @@ do
 					end
 				end)
 			end
+			-- FastCast snapshots Behaviour.RaycastParams inside Cast:Fire, which
+			-- oldBullet calls after setting its own params. Overwrite right there.
+			pcall(function()
+				local cast = self and self.Cast
+				if cast and type(cast.Fire) == "function" and not cast._cllGhostHook then
+					local origFire = cast.Fire
+					cast.Fire = function(...)
+						if ST.LocalInvisEnabled and self.Behaviour then
+							pcall(function()
+								local rp = RaycastParams.new()
+								rp.FilterType = Enum.RaycastFilterType.Exclude
+								local ex = { LocalPlayer.Character, workspace.Cache, workspace.CurrentCamera }
+								for _, g in ipairs(CLL_GhostExclusions()) do ex[#ex + 1] = g end
+								rp.FilterDescendantsInstances = ex
+								rp.IgnoreWater = true
+								rp.CollisionGroup = "RAYCAST"
+								self.Behaviour.RaycastParams = rp
+							end)
+						end
+						return origFire(...)
+					end
+					cast._cllGhostHook = true
+				end
+			end)
 			if savedOrigin ~= nil then data.origin = savedOrigin end
 			return ret
 		end)
@@ -7237,6 +7272,7 @@ end
 -- frame per Fx event, never inside Raycast/SimulateCast.
 do
 	local hooked = {}
+	local origFns = {}
 	local installed = false
 	local function hookOne(fn)
 		if type(fn) ~= "function" or hooked[fn] then return false end
@@ -7294,8 +7330,17 @@ do
 				return old(...)
 			end)
 		end)
-		if not ok then hooked[fn] = nil end
+		if ok then origFns[fn] = old else hooked[fn] = nil end
 		return ok
+	end
+	F.refreshFxFilter = function()
+		for fn, old in pairs(origFns) do
+			pcall(function() hookfunction(fn, old) end)
+		end
+		table.clear(hooked)
+		table.clear(origFns)
+		installed = false
+		return F.installFxFilter()
 	end
 	F.installFxFilter = function()
 		if installed then return true end
@@ -8551,7 +8596,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v15.81", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v15.95", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(178, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -9628,15 +9673,21 @@ function F.DropkickCursorFire()
 	-- older burst cannot cancel a newer one.
 	ST._dropkickGen = (ST._dropkickGen or 0) + 1
 	local gen = ST._dropkickGen
-	pcall(function()
-		char:SetAttribute("DropkickCooldown", nil)
-		char:SetAttribute("Dropkick", true)
-	end)
-	pcall(function() SwingRemote:FireServer("Dropkick", "Dropkick Start") end)
-	for _ = 1, 4 do
-		pcall(function() SwingRemote:FireServer("Dropkick", "Dropkick Hit", part) end)
+	-- Stack bursts in one tick: server sets DropkickCooldown on the first Start,
+	-- so overlapping Starts/Hits must all land before that cooldown applies.
+	for i = 1, 4 do
+		task.spawn(function()
+			pcall(function()
+				char:SetAttribute("DropkickCooldown", nil)
+				char:SetAttribute("Dropkick", true)
+			end)
+			pcall(function() SwingRemote:FireServer("Dropkick", "Dropkick Start") end)
+			for _ = 1, 4 do
+				pcall(function() SwingRemote:FireServer("Dropkick", "Dropkick Hit", part) end)
+			end
+			pcall(function() SwingRemote:FireServer("Dropkick", "Dropkick Bump") end)
+		end)
 	end
-	pcall(function() SwingRemote:FireServer("Dropkick", "Dropkick Bump") end)
 	task.delay(0.22, function()
 		if ST._dropkickGen ~= gen then return end
 		pcall(function() char:SetAttribute("Dropkick", nil) end)
@@ -9742,22 +9793,119 @@ local function getThrowTools()
 	return out
 end
 local function refillThrow(t)
-	if not t or not ReloadRemote then return end
-	pcall(function()
-		local ca = tonumber(t:GetAttribute("ClientAmmo"))
-		local sa = tonumber(t:GetAttribute("CurrentAmmo"))
-		local cur = (ca and sa) and math.min(ca, sa) or (ca or sa or 0)
-		local mx = tonumber(t:GetAttribute("MaxAmmo")) or 2
-		local need = math.max(0, math.floor(mx - cur))
-		if need <= 0 then return end
-		ReloadRemote:InvokeServer(t, "Start Reload")
-		for _ = 1, need do
-			ReloadRemote:InvokeServer(t, "New Shell")
-			ReloadRemote:InvokeServer(t, "Insert Shell")
-		end
-		ReloadRemote:InvokeServer(t, "Stop Reload")
+	if not t or not ReloadRemote or ST._throwRefillBusy then return end
+	local ca = tonumber(t:GetAttribute("ClientAmmo"))
+	local sa = tonumber(t:GetAttribute("CurrentAmmo"))
+	local cur = (ca and sa) and math.min(ca, sa) or (ca or sa or 0)
+	local mx = tonumber(t:GetAttribute("MaxAmmo")) or 2
+	local need = math.max(0, math.floor(mx - cur))
+	if need <= 0 then return end
+	ST._throwRefillBusy = true
+	task.spawn(function()
+		pcall(function()
+			-- Exact old dump sequence, no waits -> as fast as RemoteFunction RTT allows.
+			ReloadRemote:InvokeServer(t, "Start Reload")
+			for _ = 1, need do
+				ReloadRemote:InvokeServer(t, "New Shell")
+				ReloadRemote:InvokeServer(t, "Insert Shell")
+			end
+			ReloadRemote:InvokeServer(t, "Stop Reload")
+		end)
+		task.wait(0.12)
+		ST._throwRefillBusy = false
 	end)
 end
+
+local THROW_ANIMS = {
+	["c4"]            = { folder = "C4",            anim = "C4 Throw" },
+	["frag grenade"]  = { folder = "Frag Grenade",  anim = "Frag Grenade Throw" },
+	["frag"]          = { folder = "Frag Grenade",  anim = "Frag Grenade Throw" },
+	["grenade"]       = { folder = "Frag Grenade",  anim = "Frag Grenade Throw" },
+	["flashbang"]     = { folder = "Flashbang",     anim = "Flashbang Throw" },
+}
+local function CLL_BoostAnims(speed, keywords)
+	pcall(function()
+		local char = LocalPlayer.Character
+		if not char then return end
+		local seen = {}
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		local ha = hum and hum:FindFirstChildOfClass("Animator")
+		if ha then seen[ha] = true end
+		for _, a in ipairs(char:GetDescendants()) do
+			if a:IsA("Animator") and not seen[a] then seen[a] = true end
+		end
+		for a in pairs(seen) do
+			for _, tr in ipairs(a:GetPlayingAnimationTracks()) do
+				local n = string.lower(tostring(tr.Name or ""))
+				for _, kw in ipairs(keywords) do
+					if n:find(kw, 1, true) then tr:AdjustSpeed(speed) break end
+				end
+			end
+		end
+	end)
+end
+local function CLL_PlayThrowAnim(info, speed)
+	if not info then return end
+	pcall(function()
+		local ca = ReplicatedStorage:FindFirstChild("ClientAnimations")
+		local folder = ca and ca:FindFirstChild(info.folder)
+		local anim = folder and folder:FindFirstChild(info.anim)
+		local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+		local animator = hum and hum:FindFirstChildOfClass("Animator")
+		if anim and animator then
+			local tr = animator:LoadAnimation(anim)
+			tr:Play(0, 1, speed or 4)
+		end
+	end)
+end
+function F.ThrowPacket(tool)
+	if not tool or not tool:IsA("Tool") or not FireRemote then return false end
+	local name = normToolName(tool)
+	local info = THROW_ANIMS[name]
+	if not info then return false end
+	local mouse = LocalPlayer:GetMouse()
+	local hitPos = mouse and mouse.Hit and mouse.Hit.Position
+	if not (typeof(hitPos) == "Vector3") then return false end
+	local modelPart = tool:FindFirstChild("Model")
+	local attach = (modelPart and modelPart:FindFirstChild("BodyAttach", true))
+		or tool:FindFirstChild("BodyAttach", true)
+	local origin = attach and attach.Position
+	if typeof(origin) ~= "Vector3" then
+		local arm = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("Right Arm")
+		origin = arm and arm.Position
+	end
+	if typeof(origin) ~= "Vector3" then return false end
+	if name == "c4" then
+		-- C4: game spawns the projectile ONLY on the C4 Throw animation marker.
+		pcall(function() F.CLL_FireServer(FireRemote, tool, "Throw Start") end)
+		CLL_PlayThrowAnim(info, 4)
+		CLL_BoostAnims(8, { "throw", "reload", "shell" })
+	else
+		-- Grenades / Flashbang: own packet, direction is a WORLD POSITION,
+		-- not a unit vector, and there is no velocity / bullet field.
+		pcall(function()
+			F.CLL_FireServer(FireRemote, tool, "Throw", {
+				direction = hitPos,
+				origin = origin,
+			})
+		end)
+		CLL_PlayThrowAnim(info, 4)
+		CLL_BoostAnims(8, { "throw", "reload", "shell" })
+	end
+	return true
+end
+
+-- LMB with a throwable in hands throws via its own path, no cooldown wait.
+UIS.InputBegan:Connect(function(input, gp)
+	if gp or ST.isUnloaded then return end
+	if input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+	if UIS:GetFocusedTextBox() then return end
+	local held = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Tool")
+	if held and isThrowTool(held) then
+		pcall(function() F.ThrowPacket(held) end)
+	end
+end)
+
 function F.KickCursorFire()
 	if not SwingRemote or not SwingRemote.Parent then
 		pcall(function()
@@ -9855,7 +10003,7 @@ task.spawn(function()
 		task.spawn(function()
 			local last = 0
 			while hum and hum.Parent and not ST.isUnloaded do
-				task.wait(0.05)
+				task.wait(0.03)
 				if not ST.DropkickBoostEnabled then continue end
 				local ok, tracks = pcall(function()
 					local animator = hum:FindFirstChildOfClass("Animator") or hum
@@ -10674,13 +10822,19 @@ function SetLocalInvis(on)
 		end)
 	end)
 
-	-- Step 3: now that invis is active, put the same Tool back into hands.
-	task.defer(function()
+	-- Step 3: invis is active. EquipTool yields, so it runs in its own
+	-- coroutine; afterwards re-arm Fx / meta hooks disturbed by onEquip.
+	task.spawn(function()
+		task.wait(0.08)
 		if ST._invisEnterGen ~= enterGen or not ST.LocalInvisEnabled or ST.isUnloaded then return end
 		local c2, h2 = getCharacterParts()
 		if c2 and h2 and preInvisTool and preInvisTool.Parent then
 			pcall(function() h2:EquipTool(preInvisTool) end)
 		end
+		task.wait(0.1)
+		if ST.isUnloaded then return end
+		pcall(function() if F.refreshFxFilter then F.refreshFxFilter() end end)
+		pcall(function() if CLL_RefreshMetaHooks then CLL_RefreshMetaHooks() end end)
 	end)
 	if CLL_Notify then CLL_Notify("Invis", "ON") end
 end
@@ -11332,7 +11486,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v15.81"
+	vBuild.Text = "v15.95"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
@@ -11965,7 +12119,7 @@ function buildSettings()
 				s.Parent = parent
 				-- brief load wait, never past hard deadline
 				while s.TimeLength <= 0 and os.clock() < hardDeadline - 0.2 do
-					task.wait(0.05)
+					task.wait(0.03)
 				end
 				if s.TimeLength > 0 or true then
 					pcall(function() s:Play() end)
@@ -11976,7 +12130,7 @@ function buildSettings()
 						if conn then conn:Disconnect() end
 					end)
 					while not done and os.clock() < hardDeadline do
-						task.wait(0.05)
+						task.wait(0.03)
 					end
 				end
 				pcall(function() s:Stop(); s:Destroy() end)
@@ -14882,7 +15036,11 @@ if pressed(Keys.SUK) then
 		local held = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Tool")
 		-- Normal R is left to the game itself; only C4/grenade refill is ours here.
 		if ST.ThrowReloadEnabled and isThrowTool(held) then
-			pcall(refillThrow, held)
+			local now = os.clock()
+			if (now - (ST._throwReloadKeyAt or 0)) >= 0.15 then
+				ST._throwReloadKeyAt = now
+				task.spawn(function() refillThrow(held) end)
+			end
 		end
 	elseif pressed(Keys.ReloadSpas) then
 		local held = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Tool")
@@ -14893,7 +15051,7 @@ if pressed(Keys.SUK) then
 	elseif pressed(Keys.Sky) then
 		if CLL_Notify then CLL_Notify("SKY", "removed") end
 	elseif pressed(Keys.LocalInvis) then
-		SetLocalInvis(not ST.LocalInvisEnabled)
+		SetLocalInvis(LI.on ~= true)
 		F.SyncAllToggles()
 	elseif pressed(Keys.DropkickCursor) then
 		pcall(F.DropkickCursorFire)
@@ -14902,7 +15060,7 @@ if pressed(Keys.SUK) then
 		local bindKey = Keys.DropkickCursor
 		task.spawn(function()
 			while ST._dropkickHoldGen == holdGen and not ST.isUnloaded do
-				task.wait(0.05)
+				task.wait(0.03)
 				if ST._dropkickHoldGen ~= holdGen or not UIS:IsKeyDown(bindKey) then break end
 				pcall(F.DropkickCursorFire)
 			end
@@ -15418,4 +15576,16 @@ task.defer(function()
 end)
 
 end
-CLL_Main()
+local _okMain, _errMain = pcall(CLL_Main)
+if not _okMain then
+	warn("[CLL] CLL_Main failed at startup: " .. tostring(_errMain))
+	_G.CLL_StartupError = tostring(_errMain)
+else
+	task.defer(function()
+		task.wait(0.6)
+		if ST.isUnloaded then return end
+		pcall(F.SyncAllToggles)
+		pcall(updateFOVCircle)
+		pcall(function() if CLL_RefreshMetaHooks then CLL_RefreshMetaHooks() end end)
+	end)
+end
