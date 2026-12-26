@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v15.95 (ghost no-query + tool drop soft fix)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v15.99 (ghost no-query + tool drop soft fix)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -8045,6 +8045,33 @@ task.spawn(function()
 	end
 end)
 
+-- Sprint keepalive while reloading: the game only calls u109() on
+-- Shift InputBegan / Helper "Sprint", but the server clears Sprinting when a
+-- reload starts. If Shift is still held and we are moving, re-issue the game's
+-- own "Sprint" helper so reload never drops the player to walking.
+task.spawn(function()
+	while not ST.isUnloaded do
+		if UIS:IsKeyDown(Enum.KeyCode.LeftShift) or UIS:IsKeyDown(Enum.KeyCode.RightShift) then
+			local char = LocalPlayer.Character
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			if char and hum and char:GetAttribute("Reloading")
+				and not char:GetAttribute("Sprinting")
+				and not char:GetAttribute("CantSprint")
+				and not hum.PlatformStand and not hum.Sit then
+				local md = hum.MoveDirection
+				if md and md.Magnitude > 0.05 then
+					pcall(function() HelperFire("Sprint") end)
+					if not char:GetAttribute("Sprinting") then
+						pcall(function() MovementRemote:FireServer("Sprint") end)
+						pcall(function() char:SetAttribute("Sprinting", true) end)
+					end
+				end
+			end
+		end
+		task.wait(0.05)
+	end
+end)
+
 -- Window (No Auto Center, No Position Reset)
 local window = new("CanvasGroup", { Size = UDim2.fromOffset(DESIGN_W, DESIGN_H), Position = UDim2.fromOffset(100, 100), BackgroundColor3 = Theme.Bg, GroupTransparency = 1, Parent = gui }, { corner(18), stroke() })
 UIRefs.window = window
@@ -8596,7 +8623,7 @@ fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(
 local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
 local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v15.95", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
+local verLabel = label({ Text = "v15.99", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
 local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(178, 0), Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
@@ -10509,7 +10536,7 @@ function F.DesyncPin(root)
 		local rot = (LI.groundCF and (LI.groundCF - LI.groundCF.Position)) or CFrame.Angles(0, 0, 0)
 		if ST.InvisOrbitEnabled ~= false then
 			local r = math.clamp(tonumber(ST.InvisOrbitRadius) or 8, 1, 60)
-			local spd = math.clamp(tonumber(ST.InvisOrbitSpeed) or 20, 1, 100)
+			local spd = math.clamp(tonumber(ST.InvisOrbitSpeed) or 20, 1, 200)
 			local dt = math.max(0, now - (LI.desyncLastT or now))
 			LI.desyncLastT = now
 			LI.desyncAngle = (LI.desyncAngle or 0) + (spd / r) * dt
@@ -11038,11 +11065,11 @@ end },
 			mLay.Parent = methodRow
 				detailSlider(d, 2, "Teleport depth", 0, 25000, ST.LocalInvisDesyncDown or 0, 100, function(v) ST.LocalInvisDesyncDown = v end)
 			detailSlider(d, 3, "Teleport side", -500, 500, ST.LocalInvisDesyncOffset or 12, 5, function(v) ST.LocalInvisDesyncOffset = v end)
-			detailSlider(d, 4, "Walk speed", 8, 30, ST.LocalInvisWalkSpeed or 16, 1, function(v) ST.LocalInvisWalkSpeed = v end)
-			detailSlider(d, 5, "Sprint speed", 16, 40, ST.LocalInvisSprintSpeed or 25, 1, function(v) ST.LocalInvisSprintSpeed = v end)
+			detailSlider(d, 4, "Walk speed", 8, 200, ST.LocalInvisWalkSpeed or 16, 1, function(v) ST.LocalInvisWalkSpeed = v end)
+			detailSlider(d, 5, "Sprint speed", 16, 300, ST.LocalInvisSprintSpeed or 25, 1, function(v) ST.LocalInvisSprintSpeed = v end)
 	detailToggle(d, 6, "Orbit void pin", ST.InvisOrbitEnabled ~= false, function(v) ST.InvisOrbitEnabled = v and true or false end)
 	detailSlider(d, 7, "Orbit radius", 2, 30, ST.InvisOrbitRadius or 8, 1, function(v) ST.InvisOrbitRadius = v end)
-	detailSlider(d, 8, "Orbit speed", 5, 60, ST.InvisOrbitSpeed or 20, 1, function(v) ST.InvisOrbitSpeed = v end)
+	detailSlider(d, 8, "Orbit speed", 5, 200, ST.InvisOrbitSpeed or 20, 1, function(v) ST.InvisOrbitSpeed = v end)
 	detailSlider(d, 9, "Pin distance", 100000, 500000000, ST.InvisPinDistance or 120000, 100000, function(v)
 		ST.InvisPinDistance = v
 		-- force the void anchor to recompute on the next pin tick
@@ -11486,7 +11513,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v15.95"
+	vBuild.Text = "v15.99"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
