@@ -1,6 +1,6 @@
 --[[
     ╔═══════════════════════════════════════════════════════════════╗
-    ║              CLL CHEAT - FULL INTEGRATION v15.99 (ghost no-query + tool drop soft fix)                ║
+    ║              CLL CHEAT - FULL INTEGRATION v16.32 (ghost no-query + tool drop soft fix)                ║
     ╠═══════════════════════════════════════════════════════════════╣
     ║  SUK head-hit, real crosshair, tracers, ESP outline nick,     ║
     ║  ChinaHat/Wings fix, VR hands, anti-flash/shake, antibypass   ║
@@ -69,7 +69,8 @@ local flyVelocity, flyGyro, spinAngular, InfiniteJumpConnection
 local ST = {
 	Language = "en",
 	isMultiSuk = false,
-	FirerateEnabled = false,   -- Combat "Firerate": active LMB spam at RPS, ignoring debounce
+	FirerateEnabled = false,   -- Combat "Firerate": active LMB spam, ignoring debounce
+	FirerateInterval = 0.05,   -- seconds between equip/activate cycles
 	SUK_MuzzleVelocity = false, -- send SUK Fire from the real muzzle with 10000 velocity
 	SUK_FIRERATE_RPS = 14,
 
@@ -288,14 +289,13 @@ local ST = {
 	InvisOrbitEnabled = true,   -- orbit the void pin to break enemy prediction
 	InvisOrbitRadius = 8,       -- studs
 	InvisOrbitSpeed = 20,       -- studs/sec
-	InvisPinDistance = 120000,  -- void pin distance (100k .. 500M)
+	InvisPinDistance = 120000,  -- void pin distance (100k .. 4M; safe float precision)
 	-- Extension-style desync: small side offset, no deep void by default
 	LocalInvisDesyncOffset = 12,
 	LocalInvisDesyncDown = 0,
 	LocalInvisDesyncMode = "axis",
 	LocalInvisWalkSpeed = 16,
 	LocalInvisSprintSpeed = 25,
-	SUK_LockEnabled = false,
 	ThrowReloadEnabled = false,
 	DropkickBoostEnabled = false,
 	DropkickBoostForce = 42,
@@ -317,6 +317,7 @@ SilentAimHeadPct = 80, SilentAimTorsoPct = 15, SilentAimLegsPct = 5,
 	GunSoundOneForAll = false,
 	GunSoundGlobalId = "",
 	VRTargetEnabled = false,
+	SUK_LockEnabled = false,
 	HitboxFilterEnabled = false, -- when true: only HitboxSelectedTargets; when false: all players
 	VRSwingSpeed = 14,
 	VRSwingAmp = 1.8,
@@ -324,6 +325,8 @@ SilentAimHeadPct = 80, SilentAimTorsoPct = 15, SilentAimLegsPct = 5,
 	ColorOthers = Color3.fromRGB(255, 220, 50),
 	ColorFriends = Color3.fromRGB(85, 255, 127),
 }
+_G.CLL_ST = ST
+F.SUKLocked = {}
 
 --// ============== UI ANIMATION PRESETS ==============
 local ES, ED = Enum.EasingStyle, Enum.EasingDirection
@@ -1758,6 +1761,358 @@ task.spawn(function()
 	table.insert(Connections, workspace.DescendantAdded:Connect(F.disableHoldDuration))
 end)
 
+-- Targets locked in a grab/combo animation take no damage from outside hits
+-- ("Grabbed" victim, "Grabbing" attacker) - skip them so
+-- FSAK never wastes shells or interrupts the combo.
+function CLL_TargetInGrabCombo(char)
+	if not char then return false end
+	if char:GetAttribute("Grabbed") or char:GetAttribute("Grabbing") then
+		return true
+	end
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	local animator = hum and hum:FindFirstChildOfClass("Animator")
+	if animator then
+		local ok, tracks = pcall(function() return animator:GetPlayingAnimationTracks() end)
+		if ok and type(tracks) == "table" then
+			for _, tr in ipairs(tracks) do
+				local n = string.lower(tostring(tr.Name or ""))
+				if string.find(n, "grab", 1, true) or string.find(n, "combo", 1, true) then
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
+
+do
+local function CLL_Solve3(m11, m12, m13, b1, m21, m22, m23, b2, m31, m32, m33, b3)
+	local det = m11 * (m22 * m33 - m23 * m32)
+		- m12 * (m21 * m33 - m23 * m31)
+		+ m13 * (m21 * m32 - m22 * m31)
+	if math.abs(det) < 1e-8 then return nil end
+	local x = (b1 * (m22 * m33 - m23 * m32)
+		- m12 * (b2 * m33 - m23 * b3)
+		+ m13 * (b2 * m32 - m22 * b3)) / det
+	local y = (m11 * (b2 * m33 - m23 * b3)
+		- b1 * (m21 * m33 - m23 * m31)
+		+ m13 * (m21 * b3 - b2 * m31)) / det
+	local z = (m11 * (m22 * b3 - b2 * m32)
+		- m12 * (m21 * b3 - b2 * m31)
+		+ b1 * (m21 * m32 - m22 * m31)) / det
+	return x, y, z
+end
+
+local function CLL_Circle2D(q)
+	local N = #q
+	if N < 3 then return nil end
+	local Su, Sv, Suu, Svv, Suv = 0, 0, 0, 0, 0
+	local Sqq, Suqq, Svqq = 0, 0, 0
+	for i = 1, N do
+		local u, v = q[i].u, q[i].v
+		local qq = u * u + v * v
+		Su += u; Sv += v
+		Suu += u * u; Svv += v * v; Suv += u * v
+		Sqq += qq; Suqq += u * qq; Svqq += v * qq
+	end
+	local A, B, C = CLL_Solve3(
+		Suu, Suv, Su, -Suqq,
+		Suv, Svv, Sv, -Svqq,
+		Su, Sv, N, -Sqq)
+	if not A then return nil end
+	local cx, cy = -A * 0.5, -B * 0.5
+	local rr = cx * cx + cy * cy - C
+	if rr <= 0.25 or rr > 1e10 then return nil end
+	return cx, cy, math.sqrt(rr)
+end
+
+local function CLL_PlaneBasis(pts)
+	local N = #pts
+	local c0 = Vector3.zero
+	for i = 1, N do c0 += pts[i].p end
+	c0 = c0 / N
+	local xx, xy, xz, yy, yz, zz = 0, 0, 0, 0, 0, 0
+	for i = 1, N do
+		local d = pts[i].p - c0
+		xx += d.X * d.X; xy += d.X * d.Y; xz += d.X * d.Z
+		yy += d.Y * d.Y; yz += d.Y * d.Z; zz += d.Z * d.Z
+	end
+	local n = (pts[N].p - pts[1].p):Cross(pts[math.max(1, N - 2)].p - pts[1].p)
+	if n.Magnitude < 0.01 then n = Vector3.new(0, 1, 0) end
+	n = n.Unit
+	for _ = 1, 8 do
+		local nx = xx * n.X + xy * n.Y + xz * n.Z
+		local ny = xy * n.X + yy * n.Y + yz * n.Z
+		local nz = xz * n.X + yz * n.Y + zz * n.Z
+		local m = math.sqrt(nx * nx + ny * ny + nz * nz)
+		if m < 1e-6 then return nil end
+		n = Vector3.new(nx / m, ny / m, nz / m)
+	end
+	local e1 = math.abs(n.X) < 0.9 and Vector3.new(1, 0, 0) or Vector3.new(0, 0, 1)
+	e1 = (e1 - n * n:Dot(e1)).Unit
+	local e2 = n:Cross(e1)
+	return c0, e1, e2
+end
+
+local function CLL_OrbitFit(pts)
+	local N = #pts
+	if N < 5 then return nil end
+	local c0, e1, e2 = CLL_PlaneBasis(pts)
+	if not c0 then return nil end
+	local q = {}
+	for i = 1, N do
+		local d = pts[i].p - c0
+		q[i] = { u = d:Dot(e1), v = d:Dot(e2), t = pts[i].t }
+	end
+	local cx, cy, r = CLL_Circle2D(q)
+	if not cx or r < 1 or r > 100000 then return nil end
+
+	local tRef = q[1].t
+	local th, alias = {}, false
+	for i = 1, N do
+		local a = math.atan2(q[i].v - cy, q[i].u - cx)
+		if i > 1 then
+			local step = a - th[i - 1]
+			while step > math.pi do a -= 2 * math.pi; step -= 2 * math.pi end
+			while step < -math.pi do a += 2 * math.pi; step += 2 * math.pi end
+			if math.abs(step) > 2.2 then alias = true end
+		end
+		th[i] = a
+	end
+	local St, Stt, Sth, Stth = 0, 0, 0, 0
+	for i = 1, N do
+		local tau = q[i].t - tRef
+		St += tau; Stt += tau * tau
+		Sth += th[i]; Stth += tau * th[i]
+	end
+	local den = N * Stt - St * St
+	if math.abs(den) < 1e-6 then return nil end
+	local omega = (N * Stth - St * Sth) / den
+	local theta0 = (Sth - omega * St) / N
+	if math.abs(omega) < 0.05 or math.abs(omega) > 20 then return nil end
+
+	local errRad, errAng = 0, 0
+	for i = 1, N do
+		errRad += math.abs(math.sqrt((q[i].u - cx) ^ 2 + (q[i].v - cy) ^ 2) - r)
+		errAng += math.abs(th[i] - (theta0 + omega * (q[i].t - tRef)))
+	end
+	errRad /= N; errAng /= N
+	local nowErr = (math.sqrt((q[N].u - cx) ^ 2 + (q[N].v - cy) ^ 2) - r) ^ 2
+		+ (th[N] - (theta0 + omega * (q[N].t - tRef))) ^ 2 * r * r
+	local sigma = errRad + errAng * r + math.sqrt(nowErr) * 2 + (alias and 25 or 0)
+
+	local h = math.floor(N / 2)
+	local qA, qB = {}, {}
+	for i = 1, h do qA[i] = q[i] end
+	for i = h + 1, N do qB[#qB + 1] = q[i] end
+	local ax, ay = CLL_Circle2D(qA)
+	local bx, by = CLL_Circle2D(qB)
+	local vcU, vcV, tA, tB = 0, 0, 0, 0
+	if ax and bx then
+		for i = 1, #qA do tA += qA[i].t end
+		tA /= #qA
+		for i = 1, #qB do tB += qB[i].t end
+		tB /= #qB
+		local dtC = math.max(0.02, tB - tA)
+		vcU = math.clamp((bx - ax) / dtC, -250, 250)
+		vcV = math.clamp((by - ay) / dtC, -250, 250)
+	end
+	local vCenter = e1 * vcU + e2 * vcV
+
+	local fit = {
+		c0 = c0, e1 = e1, e2 = e2,
+		cx = cx, cy = cy, r = r,
+		tRef = tRef, theta0 = theta0, omega = omega,
+		vCenter = vCenter, tCenter = (pts[1].t + pts[N].t) * 0.5,
+		sigma = sigma,
+	}
+	fit.predict = function(t)
+		local dc = t - fit.tCenter
+		local u = fit.cx + vcU * dc
+		local v = fit.cy + vcV * dc
+		local ang = fit.theta0 + fit.omega * (t - fit.tRef)
+		return fit.c0 + e1 * (u + fit.r * math.cos(ang))
+			+ e2 * (v + fit.r * math.sin(ang))
+	end
+	return fit
+end
+
+local function CLL_LeadModels(pts)
+	local n = #pts
+	local last = pts[n]
+	local function vel(i0, i1)
+		local a, b = pts[i0], pts[i1]
+		local dt = b.t - a.t
+		if dt <= 0.002 then return Vector3.zero end
+		return (b.p - a.p) / dt
+	end
+	local mid = math.max(1, math.floor(n / 2))
+	local v0 = vel(1, mid)
+	local v1 = vel(mid, n)
+	local acc = (v1 - v0) / math.max(0.02, last.t - pts[mid].t)
+	if acc.Magnitude > 800 then acc = acc.Unit * 800 end
+	local models = {}
+	models[1] = function(dt)
+		return last.p + v1 * dt
+	end
+	models[2] = function(dt)
+		local d = math.min(dt, 0.4)
+		return last.p + v1 * d + acc * (0.5 * d * d)
+	end
+	if n >= 3 then
+		local i1 = math.max(1, math.floor(n * 0.2))
+		local i2 = math.max(i1 + 1, math.floor(n * 0.6))
+		local i3 = n
+		local p1, p2, p3 = pts[i1].p, pts[i2].p, pts[i3].p
+		local d1, d2 = p2 - p1, p3 - p2
+		local cross = d1:Cross(d2)
+		if cross.Magnitude > 1e-3 then
+			local plane = cross.Unit
+			local c1 = (p1 + p2) * 0.5
+			local c2 = (p2 + p3) * 0.5
+			local t1 = d1:Cross(plane)
+			local t2 = d2:Cross(plane)
+			local den = t1:Dot(plane:Cross(t2))
+			if math.abs(den) > 1e-5 then
+				local center = c1 + t1 * ((c2 - c1):Dot(plane:Cross(t2)) / den)
+				local rel = p3 - center
+				local r = rel.Magnitude
+				if r > 0.5 and r < 200000 then
+					local ang = math.atan2(cross.Magnitude, d1:Dot(d2))
+					local omega = math.clamp(2 * ang / math.max(0.015, pts[i3].t - pts[i1].t), 0, 20)
+					models[3] = function(dt)
+						local th = omega * dt
+						local crossRel = plane:Cross(rel)
+						return center + rel * math.cos(th) + crossRel * math.sin(th)
+							+ plane * (plane:Dot(rel)) * (1 - math.cos(th))
+					end
+				end
+			end
+		end
+		local a, b, c = pts[n - 2], pts[n - 1], pts[n]
+		local t0, t1, t2 = a.t, b.t, c.t
+		local okDen = math.abs((t0 - t1) * (t0 - t2)) > 1e-6
+			and math.abs((t1 - t0) * (t1 - t2)) > 1e-6
+			and math.abs((t2 - t0) * (t2 - t1)) > 1e-6
+		if okDen then
+			models[4] = function(dt)
+				local t = c.t + dt
+				local w0 = ((t - t1) * (t - t2)) / ((t0 - t1) * (t0 - t2))
+				local w1 = ((t - t0) * (t - t2)) / ((t1 - t0) * (t1 - t2))
+				local w2 = ((t - t0) * (t - t1)) / ((t2 - t0) * (t2 - t1))
+				return a.p * w0 + b.p * w1 + c.p * w2
+			end
+		end
+	end
+	local orb = CLL_OrbitFit(pts)
+	if orb then
+		models[5] = function(dt)
+			return orb.predict(pts[n].t + dt)
+		end
+	end
+	return models, orb
+end
+
+CLL_ResolveLead = function(head, muzzle, speed, store)
+	local now = os.clock()
+	local p0 = head.Position
+	store = store or { pts = {} }
+	store.pts = store.pts or {}
+	local pts = store.pts
+	if #pts > 0
+		and ((p0 - pts[#pts].p).Magnitude > 250 or (now - pts[#pts].t) > 0.3) then
+		table.clear(pts)
+		store.lead = nil
+		store.orbit = nil
+	end
+	table.insert(pts, { p = p0, t = now })
+	while #pts > 24 do table.remove(pts, 1) end
+	while #pts > 3 and now - pts[1].t > 1.0 do table.remove(pts, 1) end
+	local n = #pts
+	if n < 3 then return p0 end
+
+	local split = math.max(2, math.floor(n * 0.65))
+	local fit = {}
+	for i = 1, split do fit[i] = pts[i] end
+	local back = CLL_LeadModels(fit)
+	local scores = {}
+	for m = 1, #back do
+		if back[m] then
+			local err, cnt = 0, 0
+			local base = fit[#fit]
+			for i = split + 1, n do
+				local q = back[m](math.max(0, pts[i].t - base.t))
+				err = math.max(err, (q - pts[i].p).Magnitude)
+				cnt += 1
+			end
+			scores[m] = (cnt > 0 and err or 50) + (m == 5 and 0.5 or 0)
+		end
+	end
+
+	local full, orb = CLL_LeadModels(pts)
+	if orb then
+		local prev = store.orbit
+		if prev and prev.omega * orb.omega > 0
+			and math.abs(prev.omega - orb.omega) < math.max(1.0, math.abs(prev.omega) * 0.6)
+			and (prev.c0 - orb.c0).Magnitude < 12
+			and math.abs(prev.r - orb.r) < 8
+			and (prev.vCenter - orb.vCenter).Magnitude < 40 then
+			orb.c0 = prev.c0:Lerp(orb.c0, 0.35)
+			orb.cx = prev.cx + (orb.cx - prev.cx) * 0.35
+			orb.cy = prev.cy + (orb.cy - prev.cy) * 0.35
+			orb.r = prev.r + (orb.r - prev.r) * 0.35
+			orb.omega = prev.omega + (orb.omega - prev.omega) * 0.35
+			orb.vCenter = prev.vCenter:Lerp(orb.vCenter, 0.35)
+			orb.predict = function(t)
+				local dc = t - orb.tCenter
+				local u = orb.cx + orb.vCenter:Dot(orb.e1) * dc
+				local v = orb.cy + orb.vCenter:Dot(orb.e2) * dc
+				local ang = orb.theta0 + orb.omega * (t - orb.tRef)
+				return orb.c0 + orb.e1 * (u + orb.r * math.cos(ang))
+					+ orb.e2 * (v + orb.r * math.sin(ang))
+			end
+			local anchor = p0 - orb.predict(pts[n].t)
+			full[5] = function(dt)
+				return orb.predict(pts[n].t + dt) + anchor
+			end
+		end
+		scores[5] = math.max(scores[5] or 40, math.min(30, orb.sigma * 1.5))
+		store.orbit = orb
+	else
+		store.orbit = nil
+	end
+
+	local spd = math.max(tonumber(speed) or 2000, 100)
+	local T = math.clamp((p0 - muzzle).Magnitude / spd, 0.005, 0.28)
+	local pred = p0
+	for _ = 1, 4 do
+		local bx, by, bz, ws = 0, 0, 0, 0
+		for m = 1, 5 do
+			if full[m] then
+				local sc = scores[m] or 40
+				local w = 1 / ((sc + 0.6) * (sc + 0.6))
+				local q = full[m](T)
+				bx += q.X * w
+				by += q.Y * w
+				bz += q.Z * w
+				ws += w
+			end
+		end
+		pred = Vector3.new(bx / ws, by / ws, bz / ws)
+		local newT = math.clamp((pred - muzzle).Magnitude / spd, 0.005, 0.28)
+		T = T * 0.35 + newT * 0.65
+	end
+	local off = pred - p0
+	local maxLead = math.min(20, 3 + 30 * T)
+	if off.Magnitude > maxLead then off = off.Unit * maxLead end
+	pred = p0 + off
+	if store.lead and (store.lead - pred).Magnitude < 14 then
+		pred = store.lead:Lerp(pred, 0.65)
+	end
+	store.lead = pred
+	return pred
+end
+end
 function GetTargets()
     local targets = {}
     local anySelected = false
@@ -1813,18 +2168,18 @@ function GetTargets()
             if on then addPlayer(target) end
         end
     end
-    if ST.SUK_LockEnabled then
-        for uid in pairs(SUKLocked) do
-            local p = Players:GetPlayerByUserId(uid)
-            if p then addPlayer(p) end
-        end
-    end
     if ST.SUK_TargetNPCs then
         addNPCs()
     end
-    return targets
+    -- skip damage-immune grab/combo targets
+    local shootable = {}
+    for _, e in ipairs(targets) do
+        if not CLL_TargetInGrabCombo(e.char) then
+            shootable[#shootable + 1] = e
+        end
+    end
+    return shootable
 end
-
 
 -- Dump keybinds (native):
 --   Q → if VRService.VREnabled then Grabmove RIGHT_ARM else Kick
@@ -2228,8 +2583,6 @@ end
 local targetIndex = 1
 local _sukToolCache, _sukToolCacheAt = nil, 0
 local _sukTargetsCache, _sukTargetsAt = nil, 0
-local SUKLocked = {}
-
 function F.getShotgunTool()
 	local function find(container)
 		if not container then return nil end
@@ -2356,7 +2709,7 @@ function MultiFireAt()
 			for _, e in ipairs(prev) do
 				local plr = e.plr
 				if plr and not plr.Parent then
-					SUKLocked[plr.UserId] = true
+					F.SUKLocked[plr.UserId] = true
 				end
 			end
 		end
@@ -2419,9 +2772,13 @@ function MultiFireAt()
 	end)
 	local liveChar = head.Parent
 	if liveChar:GetAttribute("Downed") then return end
-	local liveHum = liveChar:FindFirstChildOfClass("Humanoid")
-	if not liveHum or liveHum.Health <= 0 then return end
-
+	if CLL_TargetInGrabCombo(liveChar) then
+		_sukTargetsCache = nil
+		return
+	end
+	-- Carried targets are only rejected by synthetic "Hit" packets; the game's
+	-- own server-side "Fire" raycast still damages them (Spas-12 path). Skip
+	-- the Hit burst and let Fire do the work.
 	if (ST._sukChamber or 0) <= 0 then return end
 	ST._sukChamber = math.max(0, (ST._sukChamber or 1) - 1)
 	cur = ST._sukChamber
@@ -2482,93 +2839,14 @@ function MultiFireAt()
 	-- FSAK fires from the real weapon Firepoint, like a normal shot.
 	-- The clone origin is not used for FSAK anymore.
 
-	-- lead prediction: velocity + short history (void-orbit targets need more lead)
 	local hitPos = head.Position
 	pcall(function()
 		ST._sukHeadHist = ST._sukHeadHist or {}
-		local uid = head:GetDebugId() and tostring(head:GetDebugId()) or tostring(head)
-		-- GetDebugId may not exist; use parent pointer
 		local key = tostring(head.Parent) .. "_head"
-		local now = os.clock()
-		local store = ST._sukHeadHist
-		store[key] = store[key] or { pts = {} }
-		local h = store[key]
-		h.pts = h.pts or {}
-		table.insert(h.pts, { p = head.Position, v = head.AssemblyLinearVelocity, t = now })
-		while #h.pts > 10 do table.remove(h.pts, 1) end
-		while #h.pts > 1 and now - h.pts[1].t > 0.9 do table.remove(h.pts, 1) end
-
-		local v = head.AssemblyLinearVelocity
-		if typeof(v) ~= "Vector3" then v = Vector3.zero end
-		local function velAt(idx)
-			local e = h.pts[idx]
-			if e and typeof(e.v) == "Vector3" and e.v.Magnitude > 0.01 then return e.v end
-			local a, b = h.pts[idx - 1], h.pts[idx + 1]
-			if a and b and (b.t - a.t) > 0.001 then return (b.p - a.p) / (b.t - a.t) end
-			return v
-		end
-
-		local function circleFrom(p1, p2, p3, v1, v2)
-			local d1 = p2 - p1
-			local d2 = p3 - p2
-			local cross = d1:Cross(d2)
-			if cross.Magnitude < 1e-4 then return nil end
-			local n = cross.Unit
-			local c1 = (p1 + p2) * 0.5
-			local c2 = (p2 + p3) * 0.5
-			local t1 = d1:Cross(n)
-			local t2 = d2:Cross(n)
-			local den = t1:Dot(n:Cross(t2))
-			if math.abs(den) < 1e-6 then return nil end
-			local center = c1 + t1 * ((c2 - c1):Dot(n:Cross(t2)) / den)
-			local r = (p1 - center).Magnitude
-			if r < 1 or r > 100000 then return nil end
-			local radial = (p3 - center).Unit
-			local tang = v2 - radial * radial:Dot(v2)
-			if tang.Magnitude < 1e-4 then return nil end
-			local omega = tang.Magnitude / r
-			local dirSign = (radial:Cross(tang.Unit)).Dot(n) >= 0 and 1 or -1
-			return center, r, omega, dirSign, n
-		end
-
-		local predicted = nil
-		local n = #h.pts
-		if n >= 3 then
-			local p1, p2, p3 = h.pts[n - 2], h.pts[n - 1], h.pts[n]
-			local v1, v2 = velAt(n - 2), velAt(n - 1)
-			local center, r, omega, sign, plane = circleFrom(p1.p, p2.p, p3.p, v1, v2)
-			if center then
-				local dtLast = math.max(0.001, p3.t - p1.t)
-				local angle = omega * dtLast * sign
-				local rel = p3.p - center
-				local rotated = rel * math.cos(angle) + (plane:Cross(rel)) * (math.sin(angle) * sign)
-				predicted = center + rotated
-			end
-		end
-
-		local dist = (head.Position - muzzle).Magnitude
-		local tt = math.clamp(dist / 2000, 0.04, 0.22)
-		if v.Magnitude > 40 then tt = math.clamp(tt * 1.35, 0.05, 0.28) end
-		if h.lead and typeof(h.lead) == "Vector3" then
-			-- keep stable if circle fit flickers: blend with previous prediction
-			predicted = predicted and h.lead:Lerp(predicted, 0.6) or h.lead
-		end
-		if predicted and (predicted - head.Position).Magnitude <= 60 then
-			hitPos = predicted
-			h.lead = predicted
-		else
-			h.lead = nil
-			if n >= 2 then
-				local prev = h.pts[n - 1]
-				local dt = math.max(0.001, now - prev.t)
-				local pv = typeof(prev.v) == "Vector3" and prev.v or (head.Position - prev.p) / dt
-				local acc = (v - pv) / dt
-				if acc.Magnitude > 400 then acc = acc.Unit * 400 end
-				hitPos = head.Position + v * tt + acc * (0.5 * tt * tt)
-			end
-		end
-		local off = hitPos - head.Position
-		if off.Magnitude > 20 then hitPos = head.Position + off.Unit * 20 end
+		local store = ST._sukHeadHist[key]
+		if not store then store = { pts = {} }; ST._sukHeadHist[key] = store end
+		local fireSpeed = (ST.SUK_MuzzleVelocity == true) and 10000 or 2000
+		hitPos = CLL_ResolveLead(head, muzzle, fireSpeed, store)
 	end)
 
 	local toHead = hitPos - muzzle
@@ -4080,6 +4358,30 @@ function vrDisableShoulders(char)
 	end
 end
 
+-- Native (non-VR) arm pose in WORLD space, from the shoulder Motor6D offsets.
+-- VR_INIT on other clients converts VR_*_ARM_CFRAME to HRP-relative space and
+-- sets the shoulder joint C1 from it; sending the native rest pose keeps remote
+-- arms hanging naturally and following game animations instead of freezing in a
+-- splayed / twisted position.
+function CLL_NativeVRArmCF(partName)
+	local ch = LocalPlayer.Character
+	if not ch then return nil end
+	local torso = ch:FindFirstChild("Torso") or ch:FindFirstChild("UpperTorso")
+	local joint = torso and (
+		torso:FindFirstChild(partName == "Right Arm" and "Right Shoulder" or "Left Shoulder")
+		or torso:FindFirstChild(partName == "Right Arm" and "RightShoulder" or "LeftShoulder")
+	)
+	if joint and joint:IsA("Motor6D") then
+		local ok, cf = pcall(function()
+			return torso.CFrame * joint.C0 * joint.C1:Inverse()
+		end)
+		if ok and typeof(cf) == "CFrame" then return cf end
+	end
+	local hrp = ch:FindFirstChild("HumanoidRootPart")
+	if not hrp then return nil end
+	local side = (partName == "Right Arm") and 1 or -1
+	return hrp.CFrame * CFrame.new(side * 1.0, -0.1, 0)
+end
 isCharRagdoll = function(char, hum)
 	if not char then return true end
 	hum = hum or char:FindFirstChildOfClass("Humanoid")
@@ -4791,6 +5093,7 @@ function setVRHybridEnabled(on, fromUser)
 		return true
 	end
 	ST.VRHybridEnabled = on
+	pcall(function() if CLL_RefreshMetaHooks then CLL_RefreshMetaHooks() end end)
 	if on then
 		-- Send the game's own VR_INIT + coherent VR_UPDATE CFrames from the
 		-- real parts, while leaving VRService.VREnabled spoof OFF so the client
@@ -4813,8 +5116,8 @@ function setVRHybridEnabled(on, fromUser)
 			if not (ra and la and hd and hr) then return end
 			pcall(function()
 				FxRemote:FireServer("VR_UPDATE", {
-					VR_RIGHT_ARM_CFRAME = ra.CFrame,
-					VR_LEFT_ARM_CFRAME = la.CFrame,
+					VR_RIGHT_ARM_CFRAME = CLL_NativeVRArmCF("Right Arm") or (hr.CFrame * CFrame.new(1.05, 0.4, 0)),
+					VR_LEFT_ARM_CFRAME = CLL_NativeVRArmCF("Left Arm") or (hr.CFrame * CFrame.new(-1.05, 0.4, 0)),
 					VR_HEAD_CFRAME = hd.CFrame,
 					VR_ROOTPART_CFRAME = hr.CFrame,
 				})
@@ -5300,15 +5603,14 @@ RunService:BindToRenderStep("CLL_VR", Enum.RenderPriority.Last.Value, function(d
 		headPart.Anchored = false
 	end
 
-	-- Arms are local only. Only the head is sent, so it is visible to others.
+	-- Replicate only neutral resting arms: no forward extend, shake, swing or
+	-- force-hand poses reach other players, while VR state stays valid on server.
 	pcall(function()
 		char:SetAttribute("VR_CAMERA_RECOIL", Vector3.zero)
 	end)
-	local fh = _G.CLL_VR_FORCE_HANDS
-	local fhOn = fh and os.clock() < (fh.expires or 0)
-	local sendR = (fhOn and fh.right) or (hrp.CFrame * CFrame.new(1.05, 0.4, -1.0))
-	local sendL = (fhOn and fh.left) or (hrp.CFrame * CFrame.new(-1.05, 0.4, -1.0))
-	if tick() - (_G.CLL_VRHeadLast or 0) >= (fhOn and 0.02 or 0.05) and FxRemote then
+	local sendR = CLL_NativeVRArmCF("Right Arm") or (hrp.CFrame * CFrame.new(1.05, 0.4, 0))
+	local sendL = CLL_NativeVRArmCF("Left Arm") or (hrp.CFrame * CFrame.new(-1.05, 0.4, 0))
+	if tick() - (_G.CLL_VRHeadLast or 0) >= 0.05 and FxRemote then
 		_G.CLL_VRHeadLast = tick()
 		pcall(function()
 			FxRemote:FireServer("VR_UPDATE", {
@@ -6850,7 +7152,7 @@ function F.needNamecallHook()
 	-- SUK needs the FireServer hook armed too: that is where the shot freeze
 	-- is triggered (see installNamecallHook).
 	return ST.isMultiSuk or ST.SilentAimEnabled or ST.NoSpreadEnabled
-		or ST.HitSoundEnabled
+		or ST.HitSoundEnabled or ST.VREnabled or ST.VRHybridEnabled
 end
 
 function F.needIndexHook()
@@ -6938,6 +7240,23 @@ function F.installNamecallHook()
 		end
 		busy = true
 		local args = { ... }
+
+		-- The game's own VR LocalScript fires VR_UPDATE with raw arm CFrames while
+		-- VREnabled reads true. Replace both arm CFrames with neutral resting poses
+		-- so other players never see forward extend / shake / exact hand tracking,
+		-- while VR state (VR_INIT, head, rootpart) remains fully valid on server.
+		if (self == FxRemote or sn == "Fx") and args[1] == "VR_UPDATE"
+			and type(args[2]) == "table" and (ST.VREnabled or ST.VRHybridEnabled) then
+			local ch = LocalPlayer.Character
+			local hr0 = ch and ch:FindFirstChild("HumanoidRootPart")
+			if hr0 then
+				local p = {}
+				for k, v in pairs(args[2]) do p[k] = v end
+				p.VR_RIGHT_ARM_CFRAME = CLL_NativeVRArmCF("Right Arm") or (hr0.CFrame * CFrame.new(1.05, 0.4, 0))
+				p.VR_LEFT_ARM_CFRAME = CLL_NativeVRArmCF("Left Arm") or (hr0.CFrame * CFrame.new(-1.05, 0.4, 0))
+				args[2] = p
+			end
+		end
 
 		if self == FxRemote and typeof(args[1]) == "string" and shouldBlockFx(args[1]) then
 			busy = false
@@ -7892,19 +8211,21 @@ function tween(o, t, p)
 end
 function spaced(t) return (t:upper():gsub("(.)", "%1 "):gsub(" $", "")) end
 
+local ICON_IDLE = Color3.fromRGB(155, 165, 190) -- единый цвет/яркость всех иконок
 local CLL_IconB64 = {
-	combat = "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",
-	movement = "iVBORw0KGgoAAAANSUhEUgAAAFAAAABQCAYAAACOEfKtAAACfklEQVR42u2boa4TQRSGd9uSACkKAwkIJBaBwePxeB7gPgCKIHgArucazM01hGAwBIklKAQCEDWQELi32/thziSbsm262znZM+T/k81s0+ZPz8nM+WZndqpKkiRJkiRJkiRJkiRJKlxADdSl+EZL3LT1eZojYC/fyIm8BMxL8Y3S8ybADHgKfAG+AofA3L6ro/hGTODU2if8q5f23SyKb7jeZ+1l4DvQ2HUOnFqwB32D9fKNnMA5sABWFiTWNnZ/v92rxvKNPoQPLaiz1lBLgS+AW/a7yZi+kSEyB95bgE0r2HT/Abi46zTEyzdqEifWXjdSpl6StLT2RZ+65eUbfSjfWyv668Ee9Eyii2/UJM6sfbQWXCr+y4FQcfGNnsTnHcHuAxUX37DPxHa9ywyV7L6CiqAiqAgqgoqgIqgIKoJKSKjMxvQVVASV3fc+vHxLgMq3LcX/qOf80MU3OlTuAj86lu1X1mtuDFzJzurbpbFrANYuqqpaVVVVb/iPF4L4htwGuAJ82jLUXvfsfS6+EZOXiHncUexTwJ+tltW7BOrlG3ka83jDnK0BfgN3Bk5jsvpGTd6DVpBdTw0PB06ks/pGpe5t4OcaHdtBPhv4KJfVNzI0Pm6Z5L5JQfbcO87qWwI0lhuK+9U9obG37/8AjemYvoKGoCFoCBqChqAhaAgagkb/U0S2VJ4bGtl9I+9xnGSGRnbfEs6JnGWChotv9HMiqw0rwH2h4eJbwjmRplXkT4cWdy/fUs6JnLco+XZocffyjX5O5Aj4BfwBXgHXhhZ3L98SEnozvT7RHo5RfcP1xNwnzL18Q7+24TG0vHwlSZIkSZIkSZIkSZKkUvQX+Ov4lyLpvzIAAAAASUVORK5CYII=",
-	visual = "iVBORw0KGgoAAAANSUhEUgAAAFAAAABQCAYAAACOEfKtAAAIlUlEQVR42u2bXYyUVxnH/2dmFmQrplBSFqEFxAoCoSEYqrEWRCVopPWi0Ss1MaS9MLESTRrbq6Y13jR+kKaJXqkxNmowpNqatJYYtRKlahvdWioFkkboEru2QBF2Z+bnxT4neTyed3ZmmN0ueP7Jm/l655zn/M/zdZ5zXqmgoKCgoKCgoKCgoKCgoKCgoKCgoKArhLkgBBCcPLVpbm9LQpJCCPxfEmiERbIIIbT6bKdu7bStHa5oAoGapFoIoZkhdETStZI2SFooabGkC5KGJNUljUs6K2lU0mlJr6SEAQ1J7RBC+4oi0DRFUdOAtxhZN0u6VdKNkpYbcd3grKSTkp6V9JikQ5JeDiFczPV32RJoGqeoEcAWSbslfUbSUknDmb+1oo+rkLee+f6iEfp9ST8LIfzR9R9mg8iBExfJs8/bgR8Abf4bTbta7moCkxVX7t5m0mbb+truXYSXZy4TFxLiPgw8lQxw0gbfttfJDAndwP/Xt+XxFPCRZGLDnDRhoO583BZJ90v6aPzZImXdXtuSGkkTE5L+Kem4pJfNLD3mS7pO0mpJSyTNS35vWlSvmRuoufE9LemeEMKvU1nnlNYBy4EDiTk1ncY0E/N9HvgucCuwGriqi/6usnt3AQ8DTwMTSbst17d3GweA5TOljX1HV3u/FxhPBpIj7gXgfmCj/38yIXWgAQzZ1bDvQoUcG6zNFzJEkhA5DuzNjWG2yWvY6zLgiS6I+xOwJ9UyI6YeA08kqyIwNdy99ZRU08491lcVkRFPAMv8WGbTZOv2fhdwxAWHdkbQo8DngSFPvjch32ZC2CK7hjKkh5Rc93kIuB14LjOxbRdsjgC7Zs2k48zb+7uSyBqFiyQeB+4EhhPiQsU6WMC1wB3AfjPHV+16CXgM+CKwMs0zk8n1RM4DvmCypPL5iH1nVZsz5e8edGbayszww8DVVRqTCmvE3guMdZG+vG79L6zyYalGA1ebTO2Mm4ny/yhO9sD9ovN3I8AvM445zuYYsLOTxmXIWwb8NtHmNGH2CXbEKLCh04AzGrnTTdJkxoIOASMD9YuOvBtM6NRk4/vfAKumI877G5uQv9r/J5yJTSbph/+u7dKWk8D66UzPEwmschPm+5lwE3PDQEh0nW4ETmXIi6bwdadR9W6CkDn6Q4nw6VLvjJlsugLxchwzE502CDj/3TCTrmrzFLDxkkh05G1z+V0z6RDgnl7Wm24QX0nIi21eAPYBNwNLLApvBR4A/pXcG//7nW59VxL9Pw2cS8bWdPnitr5IdIPcBLxW0cFZYHenIFFVeTZixpM1cTTJm9z984EF7vNaZ/J+tTEJrO02iiYmvd3Gkhvja8Cmnkh05N3kzCen4pt7nR0n9B2JD2oB54H3OKJ+Yv2MAY9HYoHrgdOJvwT4Wh/yDNnr5oyLarmov72rtp0fG7HcKzcrR5zjHupTsw+4wUeB99lv60wTU5wD3m/3fCmp7AA8k+aVPU7qercoSF3VG8CNHTXc1DoAi52ZpA0902+Yd+ZbB/6emCHAe63/nzpfGLXson132O65zn5PNeWaSyRxxMZIJr89aUWMvK93jdyVce5t4PfRH/WTaDoCF7mg1HLRdjGwIDFPkhXEJLDSAsGxzLJxbb+rCWcdC2ys7Uyw+maqPLmOFrwJ2wi4Gl6nyalZHTHeP1tbFEzLjUtuVzgfNBMm3HBrU2/Cm63/J+3zRadZUQOeNxew1PySl+0ssHQGTLjlfPCmjumaCyLrO6QvfwPW9UlibP8XSQoC8ID9ttXlZili2rQnU6r6i/PjoQ/y1tnYcmN+xWUItW59wbZp0phNvUZiJ+zeJI1pm198h/3+AeB3FigmgGeB21xh4HhmH+Rbl5BWbZomjXlfr7lgo4tE2udHQ10m0lEDV5gJpon0aCTR7luZfF4C/CoTJdu2D9PtaiS4HHC7U5RLT6QrlnJVHbwB3O7ToB6i3YMVS7kx4MsJcSss+T6a9B+1ZX+P5EV//AnnS3MKsm1Q6+FOKo6ta3spJtSAhUk1O23zgpnqUTfIXH72qhFcm84/ucmrJQXhTi5qYBUZ72RzFZkngUXdlrPs9d0u4k9k2qRib2PSWcAtPZazFrlI38rUNPsOkt2G+YMdCpInkoJqvQttWO9WJn55lrt8/W7M+eBp+3EF1RMZ+ePkPTfwgmqFID/ssOPVBh5yq5bQoaQfSVwMfDvJ/Trhx8D1VQN1fdbc6uKhTEnfB7CDwNtmdKvT+xngvowGepN4EfhUqsmZTSV/FGQj8FVbSo27FOd1S2W+AWyt0vC0hG/ffdJkSQnzGngvMH9GN5UqTiLcZmvXqj2SWOr/WG5bs2oTyL67xspaa+MKo+qMS8W25g4rg9HBb5+OyXk/K5hB+cU1HTbWfUHgMPC5pECa2yzvtBGVu9dPxALr43BSiKjaWF/TSx47G0c7zmSEbiXpyaiZzOoObiIe65hn11BKVvKf1dbmaJKa5LYvz8yJox0VfnEN8GhmEO3MUY/zZmL3AR+yXG64i/6G7d4PAndbG+c7HC7yk/eo07raIPzdTB1vu0XSPk0d3c0dbyNTtjqvqXPQRzV12vScpBNWvloh6a2S3i7pnZo6Pz2cOdkaKo63vSTp7hDC/jl3vK2DNjaA3S5vzB2wbCZl+UEfsDxoR+eGB6l1s3Ua33/eATyS2fedHMAR39wm/CPAjip/fVkcMreoFp8D8YfMPyvp45JWZfrHP0hTIW+tQu7jkn4u6XvpIXN79IEr6TGH+ZLWS9opaYukzebfhrts8t+S/iHpmKQ/SHpc0p9DCBeuqMccKkz7fx47sJxyRNIySe/S1PMiSy1YNDT1YM2Ypp4PeVHSKU09aNPMTBRX3IM2M/ioVzxUzkya6eXysKG/ptsh4816Nq6goKCgoKCgoKCgoKCgoKCgoKCgoKBP/Af3BbXfPCAUWwAAAABJRU5ErkJggg==",
-	radar = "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",
+	combat = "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",
+	movement = "iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAQAAABIkb+zAAAABGdBTUEAALGPC/xhBQAAACBjSFJNAAB6JgAAgIQAAPoAAACA6AAAdTAAAOpgAAA6mAAAF3CculE8AAAAAmJLR0QA/4ePzL8AAAAJcEhZcwAACxMAAAsTAQCanBgAAAAHdElNRQfqDBsKCjTvLzYyAAAEoElEQVR42u1aTUgbQRgdzcogQgiBNKSIiC5oKOyhVughpQWR/uipIOJN8ODFi5cKItIiBWlBkF56EPSm9OBFU4IIbRGkh7SQS5pCVETQkFZxVdrVRKcHaU12ombeLG2w844T8r6f+eabN7NDiIKCgoKCgoKCgoKCwh/oejhsmqxIPH9eXm5neP262H+fwjQTiadPDcMR9w1jY0PE+NFRR4edw+uNRsVCYIwxy+rpoVQ6gOVlUcOm6fPZWWprLUs8BMYiEdEQXPaBFy8qK8UoKL12bX7+5CR3bHe3ouLuXfH06Xom8+GD1AwUX/25ePbMzqNpU1MIk2W1t0sFEA5jZmtr7Uw+H5aMdNrtlghA11MpxGw06vXauTo6jo4QrpkZTSvWX24N7Ozs7yOTeP26xzM/nz+WSFB65444V2NjOh2NSszCwgKSN8bu3bMzURqPYyUZDEoE4Pcnk4jZlZWaGjtXSwvWUBcXpfaEUCiTQcwuLfHV292NzefkpEQAhExOYmb5fVnTlpYQpkwmFJIIgNLFRcTswQG/EtDOlkz6/RIhBINY9cbjfPW2tmLzubBwmZeu83/6/n1n5+HDsjLRwH2+8vL37xnLHVtdDQRu3RJPYn19KvXpEzwHFRVv3iB5K6RQ0c6WSuk6HAAhbnc6jZh1UqGurV3UUF3kQhwefvvW3s4fWS6DkwrV45FUqMPD2ALkFSqlc3MIk6RCpXRtDTNbMgq1qWl7GzFbSKF2dmJ7/HkK1XW5+4RsbZmmUwr161e/v7lZnEtaob57h+SthBRqXd36OmJWKdQ8SCpUbF8uIYVaVYWthCuqUDs7sfmcmZEqo8HB42PEbKE7VEzeMZYr74raB3Lx8WMweOOGeOC3b3/5Eo/nj2WzbW1IEjXt7VuJOXBOodbXYwWZTJ4VpLDOJGRv78mTbBYJ/OXL/IZqmru7SAo9Ho9HIgBCDg+Pj5H/UerKK9myMnGhTgghJyf5Ql0QbvfmJlZCgUA+U13djx8I08rK2Q26cAY0LRy2O1IMstm2tq2t/LEHD0Sv8k8Rifz8Cee/vx8TFGNjvKBwoo0KwjCwvhGL8RvZ48eY+7OzsPuUxmKIScviP+AFAmLf4n5jc7O6Gg4AvW7s7uZTgYk5y5IQc/fvY9UfifDV39ODpWJiAna/uhprnhsbfM9qasJWUjQqcaDBvp0x9uiRncntxo6UpilxpBwawtwfGbEzadrYGMKUyfT3w+4bBnatEovx1ypOrqQiQWkigZi0rIYGO5euYxdbyaTExZbo043f6O3lUzE9jaWiqwt2v6sL6xjT03zHGBjAUjE6CrvvnPIk5OZNLBWfP8PN08nLD68XkyHb2xLviJxUnq9eIUyM9fXB7geDWMcoGeWJvLoqIeU5MYHlrESUZyiEPhm7csoTPcNJKc/ZWSxnvPJEz3BSyrOvD3P/CipP9JOIhPJE3o0yVlh5BgL/QHkSguW/RJQnIdi70ULKs7cXcV9KeZ5C/OxbSHk2NPytp8ccdF1s23dOeVrW8LADj78JMYzl5eJXQiHlOTIiOoex2Pi41GdsBQUFBQUFBQUFBYX/EL8AsjweWe7q7S8AAAAldEVYdGRhdGU6Y3JlYXRlADIwMjYtMTItMjdUMTA6MTA6NTIrMDA6MDDFhUiMAAAAJXRFWHRkYXRlOm1vZGlmeQAyMDI2LTEyLTI3VDEwOjEwOjUyKzAwOjAwtNjwMAAAAABJRU5ErkJggg==",
+	visual = "iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAQAAABIkb+zAAAABGdBTUEAALGPC/xhBQAAACBjSFJNAAB6JgAAgIQAAPoAAACA6AAAdTAAAOpgAAA6mAAAF3CculE8AAAAAmJLR0QA/4ePzL8AAAAJcEhZcwAACxMAAAsTAQCanBgAAAAHdElNRQfqDBsKFjbnVgpDAAAEVUlEQVR42u2bzUrrQBiGv5ZAEaGCKCoUN62Im25cKUVUkFIRwYKIICJ4A16GezfFK1DwBxfFgh5UlLqQij9YFBUFRYVaQRclUqVn4eI4M5nJTDKTes6ZZ5c0eb95k0wybyYF0Gg0Go1Go9FwEImk06+vFYxiMZuNRmXqra0507MhGr27q1C4u4tEqq1ny9pahUE6LaqXzcrVsyEYNE1WwddXUcVikaVXLgcCfDp+vs16etiCHx+iBgyD/Wt/v1QDw8Ps3y8uRA3s7bF/HxkRVWQQDNI73FenE79vRCJ2msGgNAOxWLlMv/rTaWf3jGg0m6X3rM/Pzk5pBlIpVPz4mLeL8WMYp6dolbk5nv24+kBvL7q8uvr+LtvAx8fyMrpmYECSdCiEn14lT0qIRvE6oZAU4elp/Kpn3wKdYhj4s2FiQoKs37+zg8qurKhoPgDA0hJaaXPTz3mbZ9DU9PyMyo6OqjIwOopWen5uavqZohIPlu0pGh9Hl8/OCgVVBgqFoyN0zdiYS0nDwEfs09Oqmg8AMDGBVisWXd4wlN3aKJC37HCYvYfNJZRMossXF/f3Kg3c3+PDQrwFQgYCAXxMuL2tsvkAABsb6PLkpIuLqKMDHWyVy7GYagOdnZ+f32uWSu3trO2ZZyAeRwdtT08nJ6oNXF4+PHxfrqnp6nIshufW+XnVzQcAmJ9Hq25tORQic/DQkBcGEgm0Kn8+xhgaQoVMU2JGYhAI4PEpkaBvzegDeA4+PHx788LA+/vBAbqmr8+BDJmDZ2a8aD4AwMwMWvnmprZWWATPwabZ0eGVgfb2Uul7bUf52IscTEMkH1P7gBc5mAaZj7u7BSW8ysE0yEFkY6OQgFc5mIbLfOxlDqbhKh97mYNp4FH24aG+3vHOKnMwDfIgDg5y77yygu66syPh9YYgfv/mJtqKpSXOXb3OwTQc52OvczANvnxscWl4nYNp8OVjwkA1cjANR/kYz8Gi0OeNreeFRbDLxwBADmWdYDXPy5oX5mdqytYAe/6WF3KeV44umY99+ArTlDFsfnurq0PXFIsCT1IBXcJApeK+DACAD1NWpev5E1Y22kC1URZTZF3zdvz1Z0AbqDbaQLX59wy8vFS7SSzI1hEG5Exj5/M+DPGP0qx4erI1cHsro9Djo1e6hIFMRkahxUV8zcKCGl0C/N28E6zmElTpEhhGJuO2UC5Hhm9Vuhbgk3viWH8eoErXgnzeTZmrK691CeJx+neidpgm/oWRel0LZmedFkqlqqFLEAjkck7K7O6y32mo0rWgoeH8XLTM+Xlrq51ua6sT3YYGweZ/WRA7WrmcffO/dHd3VehanvBUiu9Nabk8O8t/klXpWjI+fnVlVyafj8d/iq4lyWQuZ33ESqVMxvlHOMnkr19udX08GwEYRltbLDY21tLS3FxfD/DyUijc3mYy6+vX1+J/P8F1E4lwOBT6o7uwsL/vTlej0Wg0Go3m/+A3AtWG1d0sSaIAAAAldEVYdGRhdGU6Y3JlYXRlADIwMjYtMTItMjdUMTA6MjI6NTQrMDA6MDA7QsuKAAAAJXRFWHRkYXRlOm1vZGlmeQAyMDI2LTEyLTI3VDEwOjIyOjU0KzAwOjAwSh9zNgAAAABJRU5ErkJggg==",
+	radar = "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",
 	sweep = "iVBORw0KGgoAAAANSUhEUgAAAFAAAABQCAYAAACOEfKtAAACXklEQVR42u2aTW4TQRCFX/X02AEnKAErXIAb5BxInItzcAPWrDhHxAnIxqyAzGNTDaVWjxlLlpMZv08q9Ywtz8/zq6r2tAEhhBBCCCGEEEIIIYQQIkIykeyOfVw7F/H8XpO/9NvMeIxjpzMQz1y8EhnAhb8uASeIF92XgoibY4i4dAfW4kURVwA2EnBa3SvRhYC78KUEbIsXBSyiRTGzv39NMkvAdt2rhSv7OWz3ALYScL943Uhkf/8VyatwjLN1YNojWA5jHR2AW5J26PwwLbDutYQr0XvkMP51IYCbQ12YFyReq761HJhGGksH4C2Ah0NcmBdU9+o0/Z+g5TNxqnND8srMdmchoIvXNepZq8alhgtT2DcAa3fhbmo9zAtoGrlR08p+K31bc8LYuW9J3k9N4zxj93WhKYw1h33pm0ZEvAZwOdWFecZNI/vv2T6M/R4BU6Np1A8ZShpvAewW6UCveyuPdRhrAbuGgHXNq8ci4BsA32YvYHggENNoDeAixLpyYCt1a/e1nFfmxCsAWz/3fJsIyWRmw57O24/UwDzivNQQrXlqAGszG6ZMqJ+tgH4Dd+6w7y7QpccLd9+q8YuiNcerXVY/pUa1/Y7kg5l9LV/asZYATpW2IPmR/xh4OuK5PpHsyzXNSbw7v4FHj1MzkPzl2x/CtOnZp7CFRgEAQzWekseyADWrFUxfv82ePk/NF5IbvyabxbpwLNgk3wN4feJrLc3iB4DPZvZzVk3kmU7c5/fPhOrx/JNcAoBBzhNCCCGEEEIIIYQQQgghhBBCCCGEEEIIIYQQYlb8AVTSXUllWvRBAAAAAElFTkSuQmCC",
-	fps = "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",
-	ping = "iVBORw0KGgoAAAANSUhEUgAAAFAAAABQCAYAAACOEfKtAAACKklEQVR42u2cwU4UQRRFzys6GEM0sED2/gh8BX6AifovrvkAExeEFVs27GFB2LDiHzBq1AQzc11YJMYwZGzG7q6qe5NZTDJ5mZx5r6vqzEyD4ziO4zj9IylMoR+49NfzNVPp0XWSNvt2Y7QKLyIkaQ94A+wAn4CPEXEsKUXE3G32wNhK2pV0JelS0rmkC0nXkvbvG+9FSW0yVALeAj+Br8AM+AF8Bl5L2oiI+TLjnFocXWADeAHcAl2+lK1loJvA9rKXuNTwNM/vARSA8gOP8AALaMsAMUADNEADNAIDNEADbNjlpdKlQD6ajebyUsFn2vmfLi8iZmN0Y1eDy5M0msvrShvbrJl2gQN+25NbYAt4L2k9Io6GhJhadnlNAfwfLq/lVXglLq9lgOGNtE8ijgEaoAEaoAE65QKs4Xd5qWWXVyTAKbk8StNZU3N5RQGcossrbYQn5/KKAThVl1fqKjwZl1cqwPBG2jFAAzRAA3QM0ADLBej/2PYEWJPLGxxgbS6PIXVWjS5vMIC1urwhR7hKlzcIwJpd3hircFUubwyA3vv5JGKABmiAjgEaoAG2CXAVm+WaavwTwMiv14I3Eo3VWA5gVlgBfMvioMtHurujXQK+AzeLPtmaavTtwBQRM+AD8Ax4kot3WSIcRsSXrLPUQI3+34FIeiXpRNKZpFNJ7ySlZe63V1ONx0J8KumlpOct11jVjVtTyzXiEZ0YgPpeJ2qq4ThOsfkFJ8VxZy0pyd4AAAAASUVORK5CYII=",
-	effects = "iVBORw0KGgoAAAANSUhEUgAAAFAAAABQCAYAAACOEfKtAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAARUSURBVHhe7ZstUBwxGIaRSCQSiUQikUwVEolE4spMK84hcUUika1DVlZWIiqQFRVIpgLo895+MD12c/tzm5/Z+56ZTO52k3xvvt3NJtlkw3Ecx3Ecx3Ecx1lLXl5e9ggnhAPCph0uFul8fn4+JezboXwg4hpBb/D/dxHCGkDeLtp+VEor+H9LlOeiY/y0krGInEhU3J343nmvcPzSkqTFrl6II0tWBOjZrmTVoR4PliwNGDwmfCU8moYaT09Pd5y/5Oe2ZcsC9rcIM/T8lK4QaL0lnFq2eGDkymx2gvQPRHuWPSnY3cb+/VxIR0j/3bKPD+XrbdubqKKWgF09AUM4sSLGBUFnZqAX5Hu0IpKC3aWPbQjyXVkR40LBx2ajF+RL20gb2F32kgtCvjhvZcpWm6I2rRfRBLWA3cZuVgfitdkUftTHiaRV32vLsicH+wsd/Q6cW9Z4YER9qhPE/ZmbbIBz34gOLEtW0LGHni9zYQE4r7t117KkAaM3lfk6nCtqOIekzUpZHbTeWbK0yEmmYQGOZ+m2tIGuUB82TrelC4g61BWUCuJHE5mtzVsGunQXztA4b8OJNWbP57yYUDldmBvCd4KGjfGHWVMBZzWOIORMouLnG7OCk9o66zNL6jShx9Uc1Qjn7y2p0wQO6tJJzzpFVjTmoDZ2LLkjcMh55Zd+cLdqmFZklykZOGA298ZAcOKtFbV+UP/g8KonWWa8s0PFd6r6r0xRH7CiwiP3OsLo9a2iDZVHmPaIhcoN/UbRC+xMb8RCpQZ9DliBaY1Y9HhZxZKAvWmNWKiQpo5SM50Ri7VLycBeli+B0aBOK3WY+6Imw0xPA+q0SaXmM9ex0d1HNL0JByq1ReWuCMFFSauiO49o+rM1VFKfGkfp2lDOZ0KRizqjQt219GwMivj+nAXunEHrV14hv4aE6/udhMprvU3j0ts2yKe+5XrOxLwHR8xXzs890wLpPhEO+bnek6lN4Jgub2if0g+BA5eOWDg/rRHG2OCjpSMWHDitEcbY4KPgiEV3H5F/0mwDJ9VGLLrziKY5PCNoxZMWAWmq/tBOjQJlj7roEX37BF0c6c27j0XGEdH0baPI2WC01oaOHFOzkKcvaVcwRHFdDXNWDY6nXxCKXTX2vyoJdTj30ZIWAXo+mLQanPtLlOZRxlBty2gI0uklEH/V+xKwr8XwXRYsSa/298Wb1cGG7rreu3/Ik+VbrZxhEjpDnnhdJQrX+LM35MuyCh67wV0ELcR5ahA0aK+csCKSgt6he+WurYhxoWC/A1eBgge1gZBlKwFah7SBmmOM90ZW4V2vrInJug8DDW/7WNognWaC0m33wmDwbuTcsSUrAiQFN4ujNct+ZjnwwjQsIEFEJY5EGpeXcDzPKldsa9ak6fHI2nkOgS5t1V2Y8ea/+n1pd2n+D8b1YjnTVSRolqPo77NyFhovCGrvNHk7vSkyx3Ecx3Ecx3EmzcbGP5ysMwwmM1ffAAAAAElFTkSuQmCC",
-	keybinds = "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",
-	vr = "iVBORw0KGgoAAAANSUhEUgAAAFAAAABQCAYAAACOEfKtAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAUGSURBVHhe7ZsvUBwxFIeRSCQSiUQiqzqVSCQSiUTikEgkEllZWVlZiexUIZF10O93+26HvfzZ7G522zveN5PZuZeXXzbvctkkm9tzHMdxHMdxHMdxnIq8vr6eki7f3t4+mckpgYDtE7hvXFv4/IPLkbk4OQjWXRO2Lti/m4uTg0C9WMxiHJqbE0MBauKUxMfDHAToqIlTEg9gDgL0MQLIOKUpxq0GdtKzNW6r4L7/2P3f8/GMtG/Nmw8qO9/WgPWhgHK5IdUPJKJHVKC52M5jHaTeUIGgfq472etSqDeSLi0E40HrRGKN7MdjUhApf4DAr0YqDvlPJK0cbriec/00NaHzm2sU8j5ziZYrTWh84aqxTvecHZbIV088tZAMg4JfTSfAKj4x16qge7GqZAPqvDWXqiB9iPZDU0sIeepEwx4sFDhZlY6A4J25zQbVXFDPatzlqqXdPE/Hd1CPZhjR4Qr7lbmVQYHvVrYD9gdz2UloYqr3K7BlXyCOB6tSGyCiHjH/ZPMfQztTQ9eZueSRY+PfBeFzc9lpaGp0Q4P2lw1dON5amRZs5V14A8qtn4CL9d53dR6YaRC0N3g6y2bZeXB8tDIt2H5adi/4auJ9TwqmQNieSQ/yMfcqIH2M5l2izher84u59yItK96C7dmy8+AYi/5Xy06Cm7big96bwnwn90o0rtEqmuzjp+lKb6/E53pVYAPLzkMlsW8x+/QlX73uydyLURmVNZlBUFy9bvD6nDL6FWR7I27Rp7Fl50F8UADJ1kbD6OWelT02uSLw1ypp6vo8uWFA3nIBJC86ZxwCGmUDtKH7saKjsXZGhxDsywQQu97b1uLaZLNQp9ayVUDr3mQ7kDV/ADHrZzT6p7uJafW+dcOv9tZasKbHNn8AsWn3pSpoZrePyD8112qgGWxSYF4kgHqXUBU0s9MlXKLTiylQZzDHxbxIACc/PDaJNeY9ug9zrQaaLybfgnmRAAZ+U5GmyUchv/qXJky+BdMiARw8ie0DzSeTj0J+sMycCpp/TL4F8yIBnKMx30w+CvnFS8VS0Ay+NMyLBLDmHHDNjclHoc5qc8A1sbZhnj+AmPuOYYwhu6QjXxsW1eaeQl+Kybdgnj+AAnu1qQxajyabBddqUxnqjC4hyVomgGSpRwT+Q0FDq4vis39qeFNyPGgkNzGwLxNAQbZ2fieB/qDXBRTRVtbUn3Jy7U3ecgEUuBRvakbIPjhSUN/l2DoL2jMpgMHGKLbe8Qm3QRucqoc0aWsfmaF19m6mCnyiMwzLzkPhzgl5ga34gDfu6o3JHRPy9I6iynb+GrRUZ3Istjr1wCt6yWT31wFbMOGOYhV10A1YdjEU08EkfZPrcyhXpKovkzahnmOSfn6T6qRM8G4YW3aV1KJKrUyHMTeyjdBUzSyCfwooqOaSB9/oBLlYYMtJdSC4MJd+EEmNJ2XHG7YU2qeHUup/KuX/lEp9C9jHn5f7z6F5OuYWfTWLfdivjzIaB342xbsoiFy0nFrsqMbc0JYz2hXtedbe4f/To1B2hYHwL5Ie9/Kb5bDlXHC/elrrtKqe0n3zyFET/RUq3Gh8TAju9D84IlL9PcQ2YD1z1OmuAIR05Hbq4n1roK06nVV3jEdQZ2CSB893AdqnB+e8/8ejEp3E0lm8waex/kdox/rM4vIncKl/n7Q+DbqNyf/A7TiO4ziO4ziO4ziO4zhOAXt7fwEQKvU4D9dwvQAAAABJRU5ErkJggg==",
-	spectate = "iVBORw0KGgoAAAANSUhEUgAAAFAAAABQCAYAAACOEfKtAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAN6SURBVHhe7ZwvUONAFIcrkZWVlZWVSCQSiUQiK5F1JyuRSCTu7uZmbpDIkyc5h0Si2t73S15uILS9tskm2c37ZnYSknTf+71s/uzmLQPHcRzHcRzHcRynYLVana7X67Oi6G/b5WyDQE0J1C3lhfVPsP2Vcs/qmf3EEQRkTGAesijtCcc/sphYFf2FIKjVPWdRORC1SBb9bY2IV8tTEI6G379Rzq3K/oD24bEtr4ydhH5dzohe5PLrgfp+WdXpg15dum+59Fq5MBNpg9B5rrdeOCkPZiJtdLmZ5lqxVn1iZtJEAjO1gSCIafdY0DjOpYaBAF6aqTRBo/q2IbkyU2mCQG+BVUCj3wOrgsgn01sr1Jv+U1ggMtR74L2ZSBu0jqy11E0/eiKCAHpfuApo9tGYqiDaxwOrQgwmx7ZEC75/HyEIupzvsqjsCcfrG8rYqnCEAkJgFpTfWZRKsP2Zcsvq1H7ibIMgDSn/vgtTRrbLcRzHcZyD4Uk6LT1ZVTYOP/G68iE7S8V2faJ83K5jowIhynvZ+l5XwP7X5XL5k+VXyh/bvBH2v3DsD5bftW6bN6L9FGV7xdXVw/cLnK5loKAuLJgzVrs74IqDp5Qgo811oRNL6d53E5y6Nh+jAH8X5nr74Iz6p9GB399YDE1GO8QavAL8V6ZrO/dFjEd12W5DjcAkNQd2lTkf4sNQWzSb0UDwgmRYtQV6NLrdzJAZhq4yq4lBEMM/mbFzgqGdPYBYsVtS2FaIkfPcXLLMTWoYCOBBH39iA31PJjUMqV6+JcJcxlQ8yetPGxpJmL4ydWusLXkI4Mwk1wt1J/n6UoYAhnmdoe6b3ETaEMA7k1wvatpmI2lCBvDSbKROmHdBKu7LQ+TaJNcLdY9yE8kTLlWYs5PUKEwZ9IXN9KfyIBn2XYEAhp3xiQ19HE+Z8AOrOktmLCnQpX5++O8jGEm1FTY3rJ9aK0RPs/NMsKnZRp1K3zgWdOjJ23zetYya8ahBQ3upHjJufsRK2CH8fcAJfSOuNOOoaXTlUMJ02Y4BnzTHI4peCn4q1a2bE7NxbCYHzddOgV+6X6sn1W5C0f/AQU3rv8HhnZmpTaETStH02vgm6+C0JhOqVT5ayV59WOoeVGzL0nB1LGX+bnvWklnqHy8W25QyrPzpIn242J7dg7V8t+2LjjNXHMdxPjIY/AWMwmeR1VR8CgAAAABJRU5ErkJggg==",
-	settings = "iVBORw0KGgoAAAANSUhEUgAAAFAAAABQCAYAAACOEfKtAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAMrSURBVHhe7ZwhbNtAFIYDAwMDCwMLCyuNBBYWlkwqLAyMNDA4OGkkcLCwMDCwMBoqLCysNMnJvhc/T1mVxMndWXN8/yc92Yl9z35/7Wffu2t6QgghhBBCiDNgvV5fYNer1erKvxJ1INgIwX5ib6z/A98tsFvfVXwEjSYI9F7KtR/2eWQx8GbCcFGOhv1fWYy8ed4gxGSjyokg4jOLvrvJEwSwnFd72x5g6q7yBPGeXIggTHzsE/YNm7fQHrFmHnzEPyxliIMT/O2rrYVznHnY6cDvTek+DzzsdODzrnSdBx52OvApAWPA53XpuvuQA9897HTgt2+Oy0OEUxTFL19tJR7jnYedFpx/Lw8TBu2tR9LH7GqettAsTV14uOnBuV2FLyyDoO3YXeULOgTlQsRL/251riDGA3Z0PmRf68GoIrMNgli/eLFRaA9stzphMwm5K5hACGVFVetLWl/3GXvCHtg29N2EEKKzkOtGmL3eWLX6hvynkbljQKgxtvPFmu/fsK+s5l3G3wWiDBBntlGqBvZbYroiK9AkqDtHG3XjDIQIKijQzgoJefdGECCqJoiIefeHEWDpWgSDj8/Y3D+2Cs7rBbM7LP2dglN7VckCRFx42OnAr0blYuCvcu++s8DDTgc+NSoXA1fglfvuPMT66mGnxRz7MYIpiiJqfk3TEGNzPSf8B01tq+DENlPcsAFm75Rts0sPtTkQ4WAZfx+0szGU5k+w7SBC6BzBvOcGbmM5AjsqH7rYE28qKhCltqTFdpWy6kAnu6VtnHiG2cicPWWnLFW+EkJ0HvKdPUxuLe9VxmebldDcNLGu4ILtxR8omt7xEUSpnVhUwX6aYLQNYgxdlJOgzb27yBu/LU+GdtYjyTsvIkBUURUR5+7KfF1iuyoi/9OaHXZFgOD50RX4+OFXYyvh3Cy3p//XXJzaFZMFdqF42OnAqb3rZYOHnQ58alApBl2BkeAzpxy49LDTYsnVjxEMPr5g0aN7TcG52Q9qNNP9xHGy98BsQQT1RGJABPWFY0EPVWNSgDAHf/6Jbc0l5C6BUGOE+luRxuxhI+GEEEIIIcSZ0ev9AUdV4DiBcYSVAAAAAElFTkSuQmCC",
+	fps = "iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAQAAABIkb+zAAAABGdBTUEAALGPC/xhBQAAACBjSFJNAAB6JgAAgIQAAPoAAACA6AAAdTAAAOpgAAA6mAAAF3CculE8AAAAAmJLR0QA/4ePzL8AAAAJcEhZcwAACxMAAAsTAQCanBgAAAAHdElNRQfqDBsKCzdvPVbJAAAEn0lEQVR42u2bzUsbQRjGx3TKYoXFBkVSthC0ZZEWD4KHgNBeitSmUigiggehp1xKteRSxDaH4F9gECn00JvQgLd+HDy0zckWAlZFNsTSoBCNoRrKlk18ewhpNTE7uzM7O23Z3zG7M/s878zOvvMRhDw8PDw8PDw8qGnhVTHGFy8i5PdjfHBQLheL5fI/YCAQuHTp7t3r169eDQQ6O09f290tFjc2Pnz4+DGX293lFTZqgsFodGWlUKhUgEih8Pbto0dXrojW/Fv606fZLFl2I5oWjQYCgsXHYsUijfg/rTE/L6gtgsGFBRbpJ0kme3tdFS9Js7Nska/n6OjxY0lyRbzPNzBA1+dJ7OwMDmLM3UA8XirxkA8AYBjPnnEV392dSvESXyOVUhRO8oPBr195ywcA0LRgkIP8cJhf16mnVAqHHZY/NKTrbskHAND1oSFHo++u/Gor3L7tkHxVda/znLbgyLugKOm0CPkAAJrmwIjEf+A0Y2WFUf7MjEj5AADxuM9HLb+vr1AQbaBUGhiglC9Jnz+Llg8AkM1SZkgPHoiWXmN0lEK+ouzsiBZeo1hsPqA2fUGmpwVP907Q3j41ZbOI3//9O8+YatrwsCz7/aGQta+MrtevchDg2//T6T8fKEXRNCtlYjFbTZbL8ZQvyyefNjxspVQ229Zm2cDIiJX1HfboV5FlK+UqlfFxywb4pQ/10a++b9bKWk4rZJlX8twYfYQQCoWslTYMi+sW4bB70beX7d6/b8nA4qJ70ZdlO8n60pIF+a2tmczfGH0AgEymtZVoQFGc/4Q5EX0AgB8/uruJBiYnnRIdifT0yDLGqupE9Kvcu0c0EI2yi9f1WMx8xLAf/SrxONFAMskun7QkQj/PTiaJBtin8KSshTb6AACpFNHA5iab/HTavPOwrXJ8+0Y0kM+zGYhEeEUfACCfJxpgkw+gqubxZ62/vsaWRgNEj6acP2+2I4yxYbDV31KnmH7NpQkXLtBfpaHBwM+fbBWaT/1Y59mN6hoMHB6yPeLOHbOrrCvOBwfEW1iH0fX15sOoJLF+Zb58IbYA6zmG3t4nT5pdm5zs6+PeAi9fsg50zVIJJ3Z5XrwgtsCnT2wxQkiSlpfrkzlJisWWl9m3sldXibfcvMkapSrpdCSiqhh3dvb0PHy4vu5MrbduEQ10de3vO/Mw59nf7+oidqG9ve1t1obmxfb23h7RwPGxhZxbEMnk8THRAELv3okW2ozXrxt/O/PMXD5vcy3YFXK5y5cbfz0zmXvzRrRYRlXXronZ2jbDMAYHLRvw+VZXRQuu5/17W1t91tbs3SQUstXfMOZzrIwWTbOdhoyP89vksIthTEzYfufb2tbWRAuvYbP/11BVwxAtHQBA1/v7KeQjhNDSkmjxAADPn1PKR6i9fWtLtPxMpqOD2gBCoZD7h81OQ5qEnjO/nMtVKjduMJzYYaJcnpl59YqxEowTCVHRTyQcOYosSWKOnaVSjh0HF3Hw7+x9NWpYl8Xtyz9rX42xFdzrSNwOgM/N8f82G0Yiwe2vEBhPTGxu8jNhGJo2NubCnyA8PDw8PDw8PP4TfgF70sbJ/VX8NQAAACV0RVh0ZGF0ZTpjcmVhdGUAMjAyNi0xMi0yN1QxMDoxMTo1NSswMDowMO/gHTwAAAAldEVYdGRhdGU6bW9kaWZ5ADIwMjYtMTItMjdUMTA6MTE6NTUrMDA6MDCevaWAAAAAAElFTkSuQmCC",
+	ping = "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",
+	effects = "iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAQAAABIkb+zAAAABGdBTUEAALGPC/xhBQAAACBjSFJNAAB6JgAAgIQAAPoAAACA6AAAdTAAAOpgAAA6mAAAF3CculE8AAAAAmJLR0QA/4ePzL8AAAAJcEhZcwAACxMAAAsTAQCanBgAAAAHdElNRQfqDBsKDCc9y9BqAAACwUlEQVR42u2bMdKsIBCEOQGBsaGxuVfwvp6AKnNzM2MDT+Af+HyKojDYMGwVfQBgvlaY3RYhsrKysrKyPqmqum5Z5rnv6zqFcYiq62la/2maqgozTsQS+n49qet8l78s53GWJVoJ86xP7Lf8g35kF4riOrGU9OXr9KO60DTXaduWuvw7/WgulOUwXCcdx7KkLN9MP4ILUrbtOJomHYamKYqv9AO6sO3Xtont+7mNfiAXXKgd9J7PBdo4wBL0fd+m53NBKco4QBf0fd8+8dM4pg0gigtuz+2ueX4eSUpaCSAXuo4yad+/jUV3wb/X+q+qQr58VBd8ey1Ndd339jdhWbrOhRfNBb9ey6iiaBrz1OPYtqaOqK6VMp3SFBfe3ikPleX9LB4Gcyux7fvDYCrN3YX3d8pDbXudomnMy993L3OBbi4EaCukvE5i6oL0U9fXhUCNnX4umJ7Re8/j40Kw1lo/F+7PqLnnoboQsK0+nwt3Ss8dJ8WFwD9stnPBtO+/d5yuLkT8ge9Kn+JC1L9Y9OW7tBw2FxKm7+JC4vRtLiiVPP13F5hEo//uAsvyqfSTcsGPfjIu+NNPwoVv9Hcp9bP01/Vn9v0n/cCpm+ln+pm+C/1IeXEo+qjcmYk+Kndmoi8EJndmo4/JnRnpI3JnRvqI3JmRPiJ3ZqKPyp2Z6KNyZyb6uNyZhb4QuNyZhb4QyNyZgb4Q2Nw5On0h0LlzZPr7LMjcOSr9s+i5cxL0dVFy56ToH3LNnROkv8ktd06U/iZ77pws/U223NkqWm+CpS+ELXd2EK03wdLf9Jw7O+nr88/2L9suWm+Cpg8QpTdJjv4m3200AfpHCXQXEqF/lEBzISH6RwlMH2cjS2D5PB5bAssFBWwJbFdEcCUwXtJBlcB4TQpVAttFNVwJbFcFcSUwXdZElvCpT8/KysrKygqgP2uSHDwH/QumAAAAJXRFWHRkYXRlOmNyZWF0ZQAyMDI2LTEyLTI3VDEwOjEyOjM5KzAwOjAwBRjFzAAAACV0RVh0ZGF0ZTptb2RpZnkAMjAyNi0xMi0yN1QxMDoxMjozOSswMDowMHRFfXAAAAAASUVORK5CYII=",
+	keybinds = "iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAQAAABIkb+zAAAABGdBTUEAALGPC/xhBQAAACBjSFJNAAB6JgAAgIQAAPoAAACA6AAAdTAAAOpgAAA6mAAAF3CculE8AAAAAmJLR0QA/4ePzL8AAAAJcEhZcwAACxMAAAsTAQCanBgAAAAHdElNRQfqDBsKDByMwDlOAAACNElEQVR42u2asWrCQBjHzyA4CCdYEFKk3AN0KjgoHVxtwQcIGRx9CGcH36FbyQO4+BwpHS0EF0HIElJQKE2X2qTm9BJs813a/2+7+5Lw/+fyJfeRjzEAAAAAAAAAAOB/UpFNGsbVlWUNBkJwzjmtwCAIAs+bzx8f1+uMpwjhOGEYaYbvz2aZbqZt6yd+z3Y7Ginlb7fUMk9bsO0T8kcjveXLLCSSmPPNplYjyNOcvL5eX3vefmTEgcmkDPIZq9enU8NITZum71M/HlkJQyFSK2DbzSb1vc2+BpaVMjAcUsvKw2CQMhAvShmQPELUW4Z8xGq/XqNRRC0qH5VP5cZ5l6EHBqjJYeDl5f6+0bi46PWenijiClRfP9dtt/fHttvLZdHxQ3Ib6HaTR9/dFR0/28D3jQbnRcePGcicA29vydFuV3T8GJkN3N4mRzc3RceVqJZsuUwmmesWHT87B6LIdTudarVa7ffll//tuNwA9kLUwAA1MEANDFDz4/VARcHlpWVpXw+oKEE9oEL7ekCF9vWACu3rARWa1wMqtK0Hul11JqAe2AtHPaAJf8dAEFBLyUOs9u8YiH8dlwHJj+7FglpUHubz1JQQ+napHOL7pplagdVK4kpTHh7i5qdEs4cQz8/1OrU4NbtdqyVJYsY8bzzOvo2lkz8en3hjlrzhiTG9m57CUCmfMcY4n830a70JQ8eR9XNU5CZM07aHQ33aLhcLx1mt3t9ptQAAAAAAAAAAADrxAbbAuHwxQqn+AAAAJXRFWHRkYXRlOmNyZWF0ZQAyMDI2LTEyLTI3VDEwOjEyOjI4KzAwOjAwb8XO5gAAACV0RVh0ZGF0ZTptb2RpZnkAMjAyNi0xMi0yN1QxMDoxMjoyOCswMDowMB6YdloAAAAASUVORK5CYII=",
+	vr = "iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAQAAABIkb+zAAAABGdBTUEAALGPC/xhBQAAACBjSFJNAAB6JgAAgIQAAPoAAACA6AAAdTAAAOpgAAA6mAAAF3CculE8AAAAAmJLR0QA/4ePzL8AAAAJcEhZcwAACxMAAAsTAQCanBgAAAAHdElNRQfqDBsKDA8IfniQAAAEBUlEQVR42u2az0syQRjHJzEMlE02CASLvYSX8OLJLnUKtPLmIfHg0WN/QESnDuLVY+AhPYR4CKJj9BeEEZ0MRKJA2FIx0ITmPcTizo/dnfVdZ+1953Nznpl9nq+z+91xHAAEAoFAIBAIBALB/8qCWdDjWV/PZBIJRZEkSeJbWL/f77daV1cXF29vU15CUarVwQC6jKoWClN9edms+8VrDIe5nO3yh0O3y0YlZLM2ys/l5qt8MwmUh1iSOh2fb8oHZ4Z8fm5utlp4q4fseHw8j+UD4PefnXk8lt1CIVV1+3YxYjBQFMsZyGZl2e3v2ngOMhlLAamU22WakUhYCiAnaZ5guIV4LxnsQVZH2CiEbhdpzgJWsbUtzTlCgNtMIeD5eW9veXllZWvr4cE4vrSEx3/aF3QsLq6tHRxUq6ORg4qs3oaNRjis9Q2Hm03WuL4dJxqt11nfxn8tIB7X904mWeNoO8np6XjMRQC60PB60YV3r4cuBCWJPo7E6z064iIAf5XUavpovY5GfT7mxACA62sOAnZ20P7oTZROo9F43I6AjY2Pj5kLqFTQ/sHgy4sWe33Fb5Ry2Y4AAC4vZy7g5SUYREdUKlqsXEYjsvz6ak9AIjFzARAmk+iInR0tgjtNOm2cGEIIVRX/nRsOcxBQq6EjNCfCHQgAvbvT83Q6+LU4CBgOvV50zI8TkQ7U61kJUFUXBBg5kbEDGQnodPBbKBLhIoDmRGYOxJQYAADA/r5dAV62C6NsbweD3e7kc7d7dzcev7/r+8jy7q79Kx8eTlOP7RmgOZGZA7HOQDRqvSPokADSicwciFUAy5rUIQGkE6GgDsSS2OM5OWHJ7JAA0olQUAdiSXxy8vXFVQDuRCioA1klluXbW9a8jgkg10T6giZrIJbEgcDTE3cBpBNNwB3IOnEkwvZ7zFEBuBNNoLmJVd5SibsAIyciHYglsd9/f89ZgJETkQ5ESxyJ4C2xGHcBdCciHYiW+OkpEMDbikXOAmhORHMgWmIIi0W8jcWNHBVAcyKaA9EFQBiL4a3kPtOMBZBOZLSeoeW5v/f70dbJPhInAbgT0R0IQnw/SdsvKpXQ7JN9JE4C8JsolWLrpznVeIy6Ed3BZiqg2dRv5jYadvuxjp+ZAAgbjXhcliUpmST3qln6sY6nCxD/kbmNEOA2hIB+3+2SzCCr+/cEkEeK5gmGA083N24XacbVlWUXRZmf04o4qhoKWc5Au82g0iXOz8lDsJRDf4ry+Igvc+eB0Wh1leEhBqDVyucd/fPfofLzeRsO+csPvgIwX4dfBwPb5QMAgCQVCu4fwRwMqlWzc3wL5iJCoWw2lXLv+P3NTbXabn9/880tEAgEAoFAIBAIfgd/ADzTKERebMauAAAAJXRFWHRkYXRlOmNyZWF0ZQAyMDI2LTEyLTI3VDEwOjEyOjE1KzAwOjAwgJ2oxQAAACV0RVh0ZGF0ZTptb2RpZnkAMjAyNi0xMi0yN1QxMDoxMjoxNSswMDowMPHAEHkAAAAASUVORK5CYII=",
+	spectate = "iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAQAAABIkb+zAAAABGdBTUEAALGPC/xhBQAAACBjSFJNAAB6JgAAgIQAAPoAAACA6AAAdTAAAOpgAAA6mAAAF3CculE8AAAAAmJLR0QA/4ePzL8AAAAJcEhZcwAACxMAAAsTAQCanBgAAAAHdElNRQfqDBsKDASfrKEYAAAEiUlEQVR42u2bvUvzQBzHz1LoIMQSEAwWySaidCnOCr48dOnmUjoU3LsUl1KcxKH/g7hIRwWXophBOjhIF+dCi61VKlHbRo0i5hlE1Fxe7i29+Dz5bmnv5fe5S+7ld78DIFCgQIEC/c8acfozFJqaSqeTSVkWBEEYrmH9fr/fbB4e7u1dXxMWIcvlsqYZnKWqpRJR42Uy/I3/lK5ns9jm6zpvs38iZDIY5mez/jLfCcHiIxaEbjcSIfxwPNTj49xcs2n+NQQnLBb9aD4Ao6Pb26GQazJJUlXer4udNE2WXXsgkxFF3m1t3wfptCtAKsXbTCclk64AcCf5SQiv0LCXDHiCrYOGUcPgbaSzRkwWuw9LPlcAwFthLwq9ujo9rVTOz29v7+4AEMVYLB5fXl5dlaQhENHOlo3G5mY0alWyKGaz9Tpt+Z4CDAb5vNs6qlikW6p4CNDtJhIofRyPd7s+BFAU9DdckhTFZwDdLt4HKkmkveAJgKrG4zjmAwBAIjEY+AagWMQ1HwAA8nmfANTrJOYDEIk0GvQADGbirS2yfC8vu7v0tUPCbZFOh3wHF42229x74Pj47o4078PD6Slt/dQAJyc0uSsV7gAXFzS5z8+5A7TbNLlvb2nrp95SjozgpWdd36/f0FAD0LnB6J1o1ADj4zS5YzHuAPPzNLnxF4HMAWBnH46Wl2nrh4Q7tbfb1jtgFIlip8N9KTE5mcuR5k2lPPBT4C9wGw3SAxESH4UHAIaRz5OYXyyS1OUJwGCA5o/4rniczL3iCcCv39Qbxq93q3z0Atq0lEj40rFlGIahqm7+iUgknydzpwwFwDAMo17PZq2XaNHo5iaJH8IZwJMjpuvr4+OTk4uLdvvDvT4+Pj+fTC4sTE7Sl23eDwRnZLwVAPAWgzOy5+daTVHOzprNjzMxN4miJE1M/PmztDQ760FcDN6g1umUStPTYaJmCIdnZgqFXo/bPHB/v7ZGZvp3RSLr6zjbGmYABwfswkJisf39oQJoGvkuzE653OvrkAB0fXERIfQLU6HQygpKqCE1wOvrygpr4z+1uOgeq0oNkMuxb/2vXsjlPAbY37euWJYLhWq11XIfFHu9Vqta3diw2/4cHHgI0OlYuQLJYqztYqJl+f7eM4D1dTg9TYy1dUz02ppHAL0ePPHTxlhbBRSHw04TGwVAoWBOyyLG2gqhVPIAQNdnZn6mFAQ2IeJwPO709NMTc4BazbzucWonPJXLP4fmcLhaRQVAHtMV5e3t+7MkWX3SZEqlpqa+P7+9KQpqXgig37dOeHT085lljDUcE312Zp0Stg4Z4ObG3GqszAcAPiaB7wkgA9hlNd8lYhtjbS7N7vwY4QKE3eG/ebPINsbaXJrd1vTwEKEtrGdWczpWIxBO+aoKr6CgHri8RKDkpJ0dpEtx1n3Avwd0Hfm1tVrh8AbAvAwHI/AFwLwIBwC8UOMJoGnY5gMAgCCUSl8HcbwANK1cdppzXKJ9JCmTSaVkWRDGxswVELSJg8xu816v3282K5Vy+fLy/Z1tXYECBQoU6N/RX0IhhK8/jEnXAAAAJXRFWHRkYXRlOmNyZWF0ZQAyMDI2LTEyLTI3VDEwOjEyOjA0KzAwOjAw6kCj7wAAACV0RVh0ZGF0ZTptb2RpZnkAMjAyNi0xMi0yN1QxMDoxMjowNCswMDowMJsdG1MAAAAASUVORK5CYII=",
+	settings = "iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAQAAABIkb+zAAAABGdBTUEAALGPC/xhBQAAACBjSFJNAAB6JgAAgIQAAPoAAACA6AAAdTAAAOpgAAA6mAAAF3CculE8AAAAAmJLR0QA/4ePzL8AAAAJcEhZcwAACxMAAAsTAQCanBgAAAAHdElNRQfqDBsKDiifQq95AAAB4UlEQVR42u3asaqCUBwG8HMlCBpO0BZCNLgFPkSPEQ4+R3uvkGstvoFbU4Xv0BY4FIGI4SAYnTtcgqirnbza/8j9fqtE3yk9nP+HjAEAAAD8X1+f+BJNGwwmk/HYNNvtTud43O/X6/n8cLheqZcvhXPXTRLxIIoch3PqbBIs6zn8TZraNnW+l/HTVBRIU8uizljAtovjK74Ezl/HF0KIJFH0WVgsZOILIYTrahp12if9fhjKLiBJRqMaIhiG58WxbIi6hKHvm2aJ+KYZBNThb4LAMN5egO9Tx77neXk5c48SYdjr1XBflnQ+d7u/X8l9+lst6tD3Lpe8K7kL2G6pQ9/b7d7+iGGo9BCX3Id8X34vr0sce16JPejvhsP8U+ijKNJ1gojFNM11ZRewXCp4lGCMc7n/IE0VPcy9ngZ+4is91DR8oGGseKhJEuXjM8YY544TRc/hXVfZe/+Rpun6bLbZBEGWZdnptFpNp8NhNTtPqV4IPQ8l9DyU0PPQQs/zaeiFKoNeiB56IWrohehU1guh56GHnkcFDR9oGEPPo4Y6e553feR9ofwfAv0SHfRLlNAv0UK/JAu9UGXQC9FDL0QNvRAdsveF8qBfood+SQUNH2gYQ7+kBpX6JQAAAIAm+gY0n1S5zU+GUgAAACV0RVh0ZGF0ZTpjcmVhdGUAMjAyNi0xMi0yN1QxMDoxNDo0MCswMDowMJdb+UEAAAAldEVYdGRhdGU6bW9kaWZ5ADIwMjYtMTItMjdUMTA6MTQ6NDArMDA6MDDmBkH9AAAAAElFTkSuQmCC",
+	modulesettings = "iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAMAAADVRocKAAAAAXNSR0IB2cksfwAAAAlwSFlzAAALEwAACxMBAJqcGAAAASNQTFRFAAAA////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////Rb17eAAAAGF0Uk5TAAIrerzq8fvRmDwOMrH0/85ZByS1NwRu6PaOR9b4ZxmjLhKMriBK3GPD5rNznDpSVe873xWm+hCBQNrjF6+/HM2PiuSlXCegfmDzfO0zvYWVIsGqC7jMQ57P/cpxNWolLKI1f40AAAQ0SURBVHic7Zr5TxNBFMf3icjVlLKEprYcdl1DhGpjRAqCQYwKisYY/dF/zsRfNCaaEBXPqHhxxAQVTCPhkkMgyF0WFNZtlNLuzryZ7Q6RH/j+QNqZ7vvszr6Z9+YNIG2zYBcgEAB/tZFh/FneBoDLsPvvo5YD8FMwoBAWs1Ouy4QpgQA5E1ZMTbkwzzVOPABvJiwSmt2wxDFOHIAymMgm96zuH3QOUGBtgd5bBN+cAbwe+IH+IHZwCh8nFABQPo7fgKHAkAvzJwwgF0zz+ICmDiH+RLcg+6O5HObjcnvGqONEBRzty+M0H9dqeY89wKHRfTbMx1W0TnZZIsDrhwGb9o1xyh8njRMBAMeg37b5uFZ8mtWfrIAqgGha9g1/UqIbLEAExpCJy5TbszCMAmqh14H5uEJLqf6UAqiHTw7NxxWGVxRA3nqWAPvGpAh1EwENHWLsG4TI1jMkAdRpQfaNUXpNAISHhNmXpAOJN50AyDFRAxTXsb7NKZcABH878X+ztIyYGdD4UaB9STr+wgzw6EIBq5oZUDEmFBD7ZQbkM68xVkHoH5AUXd3znX0383YBatFsR+KLUj6AJxu2AXUj5mjSAu0CAbHmVktbcBTNCWwBGnqGCa1l4VeE1nQAMT/JvkEYR57BBuBULy3Fvbz+VgSg/gG1K/RdAMCHpABykJp/8ANOPqIDpOb3jgEBDcvBIq5uSg83oOYxYl+SznY5BVQ/RQHnOp0CZHwbdr6D0sENKMTTYGXGKWCe0s573f8HbPsQRZ6ggCBtc7Zz3PTEMxTQ9MEpoGqJ5ulxKdm08M+/2NW2IYAL72g9/AB1EClGlFOTCxsBp+QLtavlDbXLBqAuw5pS/FWwkp667KSgv/1pi/EMxdZF+3KbuMTLSF10U2oh+0vpKQsRkEUp/G3Kp0S3lr1IwTSjnKGtmgGZzOpToGSjH4z0XdV1nRbqEwptPl8CcJhdnbMj/1cz4MpLoYDG+2bAHpfISn9uzT0zAK4+Fwjwz1j2yZLrF8OPbMg9u7T5MWlcruGhxY5KPyc+JgFk96wg+zVdWyt88pu9DniA55V/MimCpLiOXN3rvGDhruxMjlAm3wxOOK25NMHtlO8W52ftf3Hl6JOmFuvsKjyT/pvwT1kSPdL0DeSnVxjx6XM8lV9DDfuxfRlNa8dJKQBlAbL/si/2kmuutBVODszZ8Vh3oPguuYe+hB7aO8C7OLVAJ/UwClmjvefv5HDZX1FClNvHAYbHVvWxx0k7PYMFUEaUKfCyKluBQA96asoKY3k+9KhLb2xnnGcy4yTcaKUXPNWKW6xqKEcglr3L5DehHGljnylzRfpgFWl5CgdvclzLmUqEXeZNgjo9wnUlb65Stpxy5K5dGsW2bmkAjKyjJDGzcz3DMfS3aQEkb+xsVO6WNlRf2UO+fxiwCUhPuwCm/gDcRCVwT6jBOwAAAABJRU5ErkJggg==",
 }
 
 -- base64 -> строка байт
@@ -7990,8 +8311,8 @@ function cosmeticColor() return CosmeticUseCustom and CosmeticColorCustom or The
 
 -- Firerate: no debounce bypass / no synthetic packets. While LMB is held,
 -- re-equip the gun so the game's own fire cooldown resets and the normal
--- LMB handler fires again. Only P250, Deagle, Spas-12 and Remington; no
--- user-adjustable speed.
+-- LMB handler fires again. Only P250, Deagle, Spas-12 and Remington;
+-- cycle interval is user-adjustable via ST.FirerateInterval.
 local FIRE_RATE_TOOLS = { "p250", "deagle", "desert eagle", "spas 12", "spas12", "spas-12", "remington" }
 local function isFirerateTool(t)
 	if not t or not t:IsA("Tool") then return false end
@@ -8032,7 +8353,7 @@ task.spawn(function()
 					pcall(function() hum:EquipTool(last) end)
 				end
 			end
-			task.wait(0.05)
+			task.wait(math.clamp(tonumber(ST.FirerateInterval) or 0.05, 0.01, 0.3))
 		else
 			local last = ST._firerateLastTool
 			ST._firerateLastTool = nil
@@ -8073,7 +8394,8 @@ task.spawn(function()
 end)
 
 -- Window (No Auto Center, No Position Reset)
-local window = new("CanvasGroup", { Size = UDim2.fromOffset(DESIGN_W, DESIGN_H), Position = UDim2.fromOffset(100, 100), BackgroundColor3 = Theme.Bg, GroupTransparency = 1, Parent = gui }, { corner(18), stroke() })
+-- CanvasGroup clips the animated grid (and all children) to the rounded corners
+local window = new("CanvasGroup", { Name = "CLL_Window", Size = UDim2.fromOffset(DESIGN_W, DESIGN_H), Position = UDim2.fromOffset(100, 100), BackgroundColor3 = Theme.Bg, GroupTransparency = 0, Parent = gui }, { corner(18), stroke() })
 UIRefs.window = window
 
 -- Solid menu background color + soft glow orb (behind grid)
@@ -8356,6 +8678,8 @@ function applyMenuFrameStrokeGradients()
 				if not ST.MenuFrameStrokeGradEnabled then
 					if g then g:Destroy() end
 					d:SetAttribute("CLL_GradientOn", nil)
+					-- unified idle tone for every icon leaving gradient mode
+					if d:IsA("ImageLabel") then d.ImageColor3 = ICON_IDLE end
 					if not d:IsA("ImageLabel") and d.Parent then
 						pcall(function() d.Parent:SetAttribute("CLL_GradientOn", nil) end)
 					end
@@ -8511,9 +8835,9 @@ pcall(function()
 		window.Size = UDim2.fromOffset(nw, nh)
 	local sb = (UIRefs and UIRefs.sidebar) or (window:FindFirstChild("Sidebar")) or sidebar
 	if sb then
-		sb.Size = UDim2.fromOffset(150, nh - 62)
+		sb.Size = UDim2.fromOffset(150, nh - 140)
 		local names = { "Combat", "Movement", "Visual", "Effects", "Target", "Keybinds", "VR", "Spectate", "Settings" }
-		local h = math.clamp(math.floor((nh - 62 - 72) / #names - 4), 18, 34)
+		local h = math.clamp(math.floor((nh - 140 - 16) / #names - 4), 18, 34)
 		for i, name in ipairs(names) do
 			local btn = sb:FindFirstChild(name)
 			if btn and btn:IsA("GuiObject") then
@@ -8524,11 +8848,11 @@ pcall(function()
 	end
 		local cf = (UIRefs and UIRefs.contentFrame) or contentFrame
 		if cf then
-			cf.Size = UDim2.new(1, -150, 1, -62)
+			cf.Size = UDim2.new(1, -162, 1, -56)
 		end
 		local drawer = window:FindFirstChild("FeatureDrawer")
 		if drawer then
-			drawer.Size = UDim2.fromOffset(300, math.max(200, nh - 80))
+			drawer.Size = UDim2.fromOffset(300, math.max(200, nh - 66))
 		end
 		local profilePage = (pages and pages.Profile) or (UIRefs and UIRefs.profilePage)
 		if profilePage then
@@ -8620,11 +8944,11 @@ animFactor.Changed:Connect(applyScale)
 function fit() local cam = workspace.CurrentCamera; if not cam then return end; local vs = cam.ViewportSize; baseScale = math.clamp(math.min((vs.X - 24) / DESIGN_W, (vs.Y - 24) / DESIGN_H), 0.4, 1); applyScale() end
 fit(); workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(fit)
 
-local header = new("Frame", { Size = UDim2.new(1, 0, 0, 62), BackgroundTransparency = 1, Parent = window })
-local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 62), Position = UDim2.fromOffset(23, 0), Parent = header })
+local header = new("Frame", { Size = UDim2.new(1, 0, 0, 48), BackgroundTransparency = 1, Parent = window })
+local logoLabel = label({ Text = "CLL", Font = Enum.Font.Michroma, TextSize = 26, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.fromOffset(100, 48), Position = UDim2.fromOffset(23, 8), TextYAlignment = Enum.TextYAlignment.Center, Parent = header })
 logoLabel.TextColor3 = Color3.fromRGB(255, 255, 255) -- Always white
-local verLabel = label({ Text = "v15.99", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 62), Position = UDim2.fromOffset(85, 2), Parent = header })
-local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 62), Position = UDim2.fromOffset(178, 0), Parent = header })
+local verLabel = label({ Text = "v16.32", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(50, 48), Position = UDim2.fromOffset(85, 8), TextYAlignment = Enum.TextYAlignment.Center, Parent = header })
+local timeLabel = label({ Text = "Session: 00:00", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(150, 48), Position = UDim2.fromOffset(178, 8), TextYAlignment = Enum.TextYAlignment.Center, Parent = header })
 task.spawn(function()
 	while not ST.isUnloaded do
 		local e = os.clock() - SessionStartTime
@@ -8635,7 +8959,7 @@ end)
 
 local headerToastHolder = new("Frame", {
 	Size = UDim2.new(0, 300, 1, -8),
-	Position = UDim2.new(1, -310, 0, 4),
+	Position = UDim2.new(1, -310, 0, 12),
 	BackgroundTransparency = 1,
 	Parent = header,
 }, {
@@ -8806,7 +9130,10 @@ local IconBuilders = {
 }
 
 local TAB_ORDER = { "Combat", "Movement", "Visual", "Effects", "Target", "Keybinds", "VR", "Spectate", "Settings" }
-local sidebar = new("Frame", { Name = "Sidebar", Size = UDim2.fromOffset(150, DESIGN_H - 62), Position = UDim2.fromOffset(0, 62), BackgroundColor3 = Theme.Panel, ZIndex = 5, Parent = window }, { corner(16), stroke() })
+local TAB_SLIDE_INDEX = {}
+for i, n in ipairs(TAB_ORDER) do TAB_SLIDE_INDEX[n] = i end
+TAB_SLIDE_INDEX["Profile"] = #TAB_ORDER + 1
+local sidebar = new("Frame", { Name = "Sidebar", Size = UDim2.fromOffset(150, DESIGN_H - 140), Position = UDim2.fromOffset(12, 60), BackgroundColor3 = Theme.Panel, ZIndex = 5, Parent = window }, { corner(16), stroke() })
 UIRefs.sidebar = sidebar
 local pages, tabs = {}, {}
 local currentTab
@@ -8825,7 +9152,7 @@ pcall(function()
 	tabIndicatorStroke = Instance.new("UIStroke")
 	tabIndicatorStroke.Name = "CLL_TabIndStroke"
 	tabIndicatorStroke.Color = Theme.Accent
-	tabIndicatorStroke.Thickness = 1.5
+	tabIndicatorStroke.Thickness = 2
 	tabIndicatorStroke.Transparency = 0.15
 	tabIndicatorStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	tabIndicatorStroke.Parent = tabIndicator
@@ -8847,8 +9174,8 @@ function F.tabBtnLocalY(btn)
 	if not btn then return 8 end
 	local pos = btn.Position
 	if typeof(pos) == "UDim2" and pos.Y.Scale ~= 0 then
-		local parentH = (sidebar and sidebar.AbsoluteSize.Y) or 0
-		if parentH < 8 then parentH = (DESIGN_H or 520) - 62 end
+		local parentH = (sidebar and sidebar.Size.Y.Offset) or 0
+		if parentH < 8 then parentH = (DESIGN_H or 520) - 140 end
 		return pos.Y.Scale * parentH + pos.Y.Offset
 	end
 	return (typeof(pos) == "UDim2" and pos.Y.Offset) or 8
@@ -8858,7 +9185,7 @@ function F.tabBtnLocalH(btn)
 	local sz = btn.Size
 	if typeof(sz) == "UDim2" then
 		if sz.Y.Scale ~= 0 then
-			local parentH = (sidebar and sidebar.AbsoluteSize.Y) or ((DESIGN_H or 520) - 62)
+			local parentH = (sidebar and sidebar.Size.Y.Offset) or ((DESIGN_H or 520) - 140)
 			return sz.Y.Scale * parentH + sz.Y.Offset
 		end
 		return sz.Y.Offset
@@ -8867,8 +9194,8 @@ function F.tabBtnLocalH(btn)
 end
 local contentFrame = new("Frame", {
 	Name = "Content",
-	Size = UDim2.new(1, -150, 1, -62),
-	Position = UDim2.fromOffset(150, 62),
+	Size = UDim2.new(1, -162, 1, -56),
+	Position = UDim2.fromOffset(162, 56),
 	BackgroundColor3 = Theme.Bg,
 	BackgroundTransparency = 1,
 	ClipsDescendants = true,
@@ -8878,8 +9205,44 @@ local contentFrame = new("Frame", {
 UIRefs.contentFrame = contentFrame
 pcall(function() contentFrame.ZIndex = 2 end)
 
--- liquid page crossfade token
+-- page transition token + pixel-snapped runners.
+-- Fractional positions make 1px strokes render straddled across two pixel
+-- rows (half opacity -> borders "disappear"); rounding every frame keeps
+-- every border crisp at all times.
 local tabAnimToken = 0
+local _pageSlideAnim = nil
+local _tabIndAnim = nil
+local function glideTabIndicator(targetY, targetH)
+	if _tabIndAnim then
+		pcall(function() _tabIndAnim:Disconnect() end)
+		_tabIndAnim = nil
+	end
+	if not tabIndicator then return end
+	local startY = tabIndicator.Position.Y.Offset
+	local startH = tabIndicator.Size.Y.Offset
+	local t0 = os.clock()
+	local dur = 0.26
+	_tabIndAnim = RunService.RenderStepped:Connect(function()
+		pcall(function()
+			local a = math.clamp((os.clock() - t0) / dur, 0, 1)
+			local e = 1 - (1 - a) * (1 - a) * (1 - a) * (1 - a) * (1 - a) -- quint out
+			local y = math.floor((startY + (targetY - startY) * e) + 0.5)
+			local h = math.floor((startH + (targetH - startH) * e) + 0.5)
+			tabIndicator.Position = UDim2.new(0, 8, 0, y)
+			tabIndicator.Size = UDim2.new(1, -16, 0, h)
+			if a >= 1 then
+				_tabIndAnim:Disconnect()
+				_tabIndAnim = nil
+			end
+		end)
+	end)
+end
+local function stopTabIndicatorAnim()
+	if _tabIndAnim then
+		pcall(function() _tabIndAnim:Disconnect() end)
+		_tabIndAnim = nil
+	end
+end
 
 function selectTab(name)
 	pcall(function() if closeDrawer then closeDrawer() end end)
@@ -8901,6 +9264,14 @@ function selectTab(name)
 					TweenService:Create(tab.btn, TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
 						BackgroundTransparency = on and 0.05 or 0.2,
 					}):Play()
+					-- highlight the card itself: its own stroke lights up accent
+					local cst = tab.btn:FindFirstChildOfClass("UIStroke")
+					if cst then
+						TweenService:Create(cst, TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
+							Color = on and Theme.Accent or Theme.Stroke,
+							Thickness = on and 2 or 1,
+						}):Play()
+					end
 				else
 					TweenService:Create(tab.btn, TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
 						BackgroundTransparency = on and 0.15 or 1,
@@ -8909,24 +9280,29 @@ function selectTab(name)
 				end
 			end)
 			if on and tabIndicator and tab.btn then
-				pcall(function()
-					local targetY = F.tabBtnLocalY(tab.btn)
-					local targetH = F.tabBtnLocalH(tab.btn)
-					local mid = TweenService:Create(tabIndicator, TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-						Size = UDim2.new(1, -28, 0, math.max(18, targetH - 10)),
-						Position = UDim2.new(0, 14, 0, targetY + 5),
-						BackgroundTransparency = 0.35,
-						BackgroundColor3 = Theme.TabOn,
-					})
-					mid:Play()
-					mid.Completed:Connect(function()
-						if currentTab ~= name then return end
-						TweenService:Create(tabIndicator, TweenInfo.new(0.16, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
-							Size = UDim2.new(1, -16, 0, targetH),
-							Position = UDim2.new(0, 8, 0, targetY),
-							BackgroundColor3 = Theme.TabOn,
-							BackgroundTransparency = 0.15,
+				if n == "Profile" then
+					-- the card carries its own highlight; stop the glide and fade out
+					pcall(stopTabIndicatorAnim)
+					pcall(function()
+						TweenService:Create(tabIndicator, TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
+							BackgroundTransparency = 1,
 						}):Play()
+					end)
+					if tabIndicatorStroke then
+						pcall(function()
+							TweenService:Create(tabIndicatorStroke, TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
+								Transparency = 1,
+							}):Play()
+						end)
+					end
+				else
+					pcall(function()
+						local targetY = F.tabBtnLocalY(tab.btn)
+						local targetH = F.tabBtnLocalH(tab.btn)
+						-- pixel-snapped glide: borders never blur mid-motion
+						glideTabIndicator(targetY, targetH)
+						tabIndicator.BackgroundColor3 = Theme.TabOn
+						tabIndicator.BackgroundTransparency = 0.15
 						if tabIndicatorStroke then
 							pcall(function()
 								local g = tabIndicatorStroke:FindFirstChild("CLL_StrokeGrad")
@@ -8936,7 +9312,7 @@ function selectTab(name)
 							end)
 						end
 					end)
-				end)
+				end
 			end
 		end
 		-- icons: Accent when on, soft gray when off (never pure Dim)
@@ -8952,48 +9328,60 @@ function selectTab(name)
 		end
 	end
 
-	-- liquid page transition (CanvasGroup fade + soft slide)
+	-- page transition: seamless strip, pixel-snapped. Both pages move whole
+	-- pixels per frame (same distance / duration / easing) so panel strokes
+	-- never blur mid-motion.
 	tabAnimToken += 1
 	local token = tabAnimToken
 	local incoming = pages[name]
 	local outgoing = (prev and prev ~= name) and pages[prev] or nil
 
-	if outgoing and outgoing ~= incoming and typeof(outgoing) == "Instance" then
-		pcall(function()
-			outgoing.Visible = true
-			if outgoing:IsA("CanvasGroup") then
-				TweenService:Create(outgoing, TweenInfo.new(0.2, Enum.EasingStyle.Quint, Enum.EasingDirection.In), {
-					GroupTransparency = 1,
-					Position = UDim2.new(0, -18, 0, 6),
-				}):Play()
-			else
-				outgoing.Visible = false
-			end
-		end)
-		task.delay(0.22, function()
-			if token ~= tabAnimToken then return end
-			pcall(function()
-				if outgoing and outgoing ~= pages[currentTab] then
-					outgoing.Visible = false
-					outgoing.Position = UDim2.fromScale(0, 0)
-					if outgoing:IsA("CanvasGroup") then outgoing.GroupTransparency = 1 end
-				end
-			end)
-		end)
+	if _pageSlideAnim then
+		pcall(function() _pageSlideAnim:Disconnect() end)
+		_pageSlideAnim = nil
 	end
 
 	if typeof(incoming) == "Instance" then
 		pcall(function()
-			incoming.Visible = true
-			incoming.Position = UDim2.new(0, 22, 0, 10)
-			if incoming:IsA("CanvasGroup") then
-				incoming.GroupTransparency = 1
-				TweenService:Create(incoming, TweenInfo.new(0.32, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
-					GroupTransparency = 0,
-					Position = UDim2.fromScale(0, 0),
-				}):Play()
+			if outgoing and typeof(outgoing) == "Instance" then
+				local dir = 1
+				local ia, ib = TAB_SLIDE_INDEX[prev], TAB_SLIDE_INDEX[name]
+				if ia and ib and ia ~= ib then dir = (ib > ia) and 1 or -1 end
+				local w = ((window and window.Size.X.Offset) or (DESIGN_W or 920)) - 162
+				if w < 8 then w = (DESIGN_W or 920) - 162 end
+				local wasVisible = incoming.Visible == true
+				incoming.Visible = true
+				incoming.ZIndex = 4
+				outgoing.Visible = true
+				outgoing.ZIndex = 3
+				-- continue from wherever pages actually are (no teleporting)
+				local startIn = wasVisible and incoming.Position.X.Offset or (dir * w)
+				local startOut = outgoing.Position.X.Offset
+				if not wasVisible then incoming.Position = UDim2.fromOffset(startIn, 0) end
+				local t0 = os.clock()
+				local dur = 0.3
+				_pageSlideAnim = RunService.RenderStepped:Connect(function()
+					pcall(function()
+						local a = math.clamp((os.clock() - t0) / dur, 0, 1)
+						local e = 1 - (1 - a) * (1 - a) * (1 - a) * (1 - a) * (1 - a)
+						incoming.Position = UDim2.fromOffset(math.floor((startIn - startIn * e) + 0.5), 0)
+						outgoing.Position = UDim2.fromOffset(math.floor((startOut + (-dir * w - startOut) * e) + 0.5), 0)
+						if a >= 1 then
+							_pageSlideAnim:Disconnect()
+							_pageSlideAnim = nil
+							if token == tabAnimToken and outgoing ~= pages[currentTab] then
+								outgoing.Visible = false
+								outgoing.Position = UDim2.fromOffset(0, 0)
+								outgoing.ZIndex = 3
+							end
+						end
+					end)
+				end)
 			else
-				incoming.Position = UDim2.fromScale(0, 0)
+				-- first open / re-click: settle in place at a pixel-exact spot
+				incoming.Visible = true
+				incoming.ZIndex = 3
+				incoming.Position = UDim2.fromOffset(0, 0)
 			end
 		end)
 	end
@@ -9003,8 +9391,7 @@ function selectTab(name)
 		if typeof(pg) == "Instance" and n ~= name and n ~= prev then
 			pg.Visible = false
 			pcall(function()
-				if pg:IsA("CanvasGroup") then pg.GroupTransparency = 1 end
-				pg.Position = UDim2.fromScale(0, 0)
+				pg.Position = UDim2.fromOffset(0, 0)
 			end)
 		end
 	end
@@ -9018,11 +9405,11 @@ for idx, name in ipairs(TAB_ORDER) do
 	local setColor
 	if iconAsset then
 		local sz = (name == "Target") and 26 or 22
-		local img = new("ImageLabel", { Image = iconAsset, Size = UDim2.fromOffset(sz, sz), AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.fromOffset(10, 17), BackgroundTransparency = 1, ImageColor3 = Theme.Dim, Parent = btn })
+		local img = new("ImageLabel", { Image = iconAsset, Size = UDim2.fromOffset(sz, sz), AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.fromOffset(10, 17), BackgroundTransparency = 1, ImageColor3 = ICON_IDLE, Parent = btn })
 		pcall(function() img:SetAttribute("CLL_TabIcon", true) end)
 		setColor = function(c, sel)
 			if img:GetAttribute("CLL_GradientOn") then
-				img.ImageColor3 = sel and Color3.new(1, 1, 1) or Color3.new(0.82, 0.82, 0.82)
+				img.ImageColor3 = sel and Color3.new(1, 1, 1) or ICON_IDLE
 			else
 				img.ImageColor3 = c
 			end
@@ -9035,19 +9422,19 @@ for idx, name in ipairs(TAB_ORDER) do
 	local tabKey = "tab_" .. name
 	local lbl = label({ Text = F.Lt(tabKey, name), Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = Theme.Dim, Size = UDim2.new(1, -48, 1, 0), Position = UDim2.fromOffset(labelX, 0), Parent = btn, LangKey = tabKey })
 	tabs[name] = { btn = btn, setColor = setColor, lbl = lbl }
-	pages[name] = new("CanvasGroup", { Name = name, Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, GroupTransparency = 1, Visible = false, Parent = contentFrame })
+	pages[name] = new("Frame", { Name = name, Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Visible = false, Parent = contentFrame })
 	local tabName = name
 	subscribeTheme(function()
 		local on = currentTab == tabName
-		setColor(on and Theme.Accent or Color3.fromRGB(155, 165, 190), on)
+		setColor(on and Theme.Accent or ICON_IDLE, on)
 	end)
 	btn.MouseButton1Click:Connect(function() selectTab(name) end)
 end
 
 -- Profile
-pages.Profile = new("CanvasGroup", { Name = "Profile", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, GroupTransparency = 1, Visible = false, Parent = contentFrame })
+pages.Profile = new("Frame", { Name = "Profile", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Visible = false, Parent = contentFrame })
 do
-	local card = new("TextButton", { Name = "ProfileCard", Text = "", AutoButtonColor = false, Size = UDim2.new(1, -16, 0, 56), Position = UDim2.new(0, 8, 1, -64), BackgroundColor3 = Theme.Row, Parent = sidebar }, { corner(12), stroke() })
+	local card = new("TextButton", { Name = "ProfileCard", Text = "", AutoButtonColor = false, Size = UDim2.fromOffset(150, 56), Position = UDim2.new(0, 12, 1, -68), BackgroundColor3 = Theme.Row, ZIndex = 5, Parent = window }, { corner(12), stroke() })
 	local avatar = new("ImageLabel", { Size = UDim2.fromOffset(36, 36), Position = UDim2.fromOffset(10, 10), BackgroundColor3 = Theme.Off, Parent = card }, { round(), stroke() })
 	task.spawn(function() local ok, img = pcall(Players.GetUserThumbnailAsync, Players, LocalPlayer.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100); if ok then avatar.Image = img end end)
 	local nick = label({ Text = LocalPlayer.DisplayName, Font = Enum.Font.GothamMedium, TextSize = 12, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.new(1, -56, 0, 18), Position = UDim2.fromOffset(52, 10), Parent = card })
@@ -9495,10 +9882,16 @@ function openFeatureDrawer(feat)
 	closeDrawer()
 	if not feat.buildDetail then return end
 	local dimmer = new("TextButton", { Name = "Dimmer", Text = "", AutoButtonColor = false, Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0, 0, 0), BackgroundTransparency = 1, ZIndex = 80, Parent = window })
-	local drawer = new("Frame", { Name = "FeatureDrawer", Size = UDim2.fromOffset(300, DESIGN_H - 80), Position = UDim2.new(1, 24, 0, 70), BackgroundColor3 = Theme.Panel, ZIndex = 90, Parent = window }, { corner(16), stroke() })
+	local drawer = new("Frame", { Name = "FeatureDrawer", Size = UDim2.fromOffset(300, DESIGN_H - 66), Position = UDim2.new(1, 24, 0, 56), BackgroundColor3 = Theme.Panel, ZIndex = 90, Parent = window }, { corner(16), stroke() })
 	drawer:SetAttribute("CLL_ThemeRole", "panel")
 	activeDrawer, activeDimmer = drawer, dimmer
-	label({ Text = feat.name, Font = Enum.Font.GothamBold, TextSize = 15, Size = UDim2.new(1, -50, 0, 24), Position = UDim2.fromOffset(16, 14), ZIndex = 91, Parent = drawer })
+	if CLL_IconAssets.modulesettings then
+		local di = new("ImageLabel", { Name = "CLL_DrawerSettingsIcon", Image = CLL_IconAssets.modulesettings, Size = UDim2.fromOffset(18, 18), Position = UDim2.fromOffset(18, 17), BackgroundTransparency = 1, ImageColor3 = ICON_IDLE, ZIndex = 91, Parent = drawer })
+		pcall(function() di:SetAttribute("CLL_TabIcon", true) end)
+		label({ Text = feat.name, Font = Enum.Font.GothamBold, TextSize = 15, Size = UDim2.new(1, -76, 0, 24), Position = UDim2.fromOffset(44, 14), ZIndex = 91, Parent = drawer })
+	else
+		label({ Text = feat.name, Font = Enum.Font.GothamBold, TextSize = 15, Size = UDim2.new(1, -50, 0, 24), Position = UDim2.fromOffset(16, 14), ZIndex = 91, Parent = drawer })
+	end
 	local closeBtn = new("TextButton", { Text = "X", Font = Enum.Font.GothamBold, TextSize = 16, TextColor3 = Theme.Dim, BackgroundTransparency = 1, Size = UDim2.fromOffset(32, 32), Position = UDim2.new(1, -40, 0, 10), ZIndex = 91, Parent = drawer })
 	closeBtn.MouseButton1Click:Connect(closeDrawer)
 	dimmer.MouseButton1Click:Connect(closeDrawer)
@@ -9549,7 +9942,7 @@ local FEAT_STATE = {
 }
 
 function buildFeaturePage(page, sectionTitle, features)
-	local panel = new("Frame", { Size = UDim2.new(1, -24, 1, -48), Position = UDim2.fromOffset(12, 12), BackgroundColor3 = Theme.Panel, Parent = page }, { corner(14), stroke() })
+	local panel = new("Frame", { Size = UDim2.new(1, -24, 1, -24), Position = UDim2.fromOffset(12, 12), BackgroundColor3 = Theme.Panel, Parent = page }, { corner(14), stroke() })
 	panel:SetAttribute("CLL_ThemeRole", "panel")
 	label({ Text = sectionTitle, Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = Theme.Dim, Size = UDim2.new(1, -24, 0, 18), Position = UDim2.fromOffset(16, 12), Parent = panel })
 	label({ Text = "RMB - settings", Font = Enum.Font.Gotham, TextSize = 11, TextColor3 = Theme.Dim, TextXAlignment = Enum.TextXAlignment.Right, Size = UDim2.fromOffset(120, 18), Position = UDim2.new(1, -132, 0, 12), Parent = panel })
@@ -9573,7 +9966,14 @@ function buildFeaturePage(page, sectionTitle, features)
 		if descText then
 			label({ Text = descText, Font = Enum.Font.Gotham, TextSize = 11, TextColor3 = Theme.Dim, TextTruncate = Enum.TextTruncate.AtEnd, Size = UDim2.new(1, -100, 0, 16), Position = UDim2.fromOffset(18, 28), Parent = row, LangKey = feat.descKey })
 		end
-		if feat.buildDetail then label({ Text = "⚙", Font = Enum.Font.GothamBold, TextSize = 14, TextColor3 = Theme.Dim, TextXAlignment = Enum.TextXAlignment.Center, Size = UDim2.fromOffset(28, rowH), Position = UDim2.new(1, -78, 0, 0), Parent = row }) end
+		if feat.buildDetail then
+			if CLL_IconAssets.modulesettings then
+				local gi = new("ImageLabel", { Name = "CLL_RowSettingsIcon", Image = CLL_IconAssets.modulesettings, Size = UDim2.fromOffset(16, 16), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(1, -64, 0.5, 0), BackgroundTransparency = 1, ImageColor3 = ICON_IDLE, Parent = row })
+				pcall(function() gi:SetAttribute("CLL_TabIcon", true) end)
+			else
+				label({ Text = "⚙", Font = Enum.Font.GothamBold, TextSize = 14, TextColor3 = ICON_IDLE, TextXAlignment = Enum.TextXAlignment.Center, Size = UDim2.fromOffset(28, rowH), Position = UDim2.new(1, -78, 0, 0), Parent = row })
+			end
+		end
 		local hit = new("TextButton", { Text = "", AutoButtonColor = false, BackgroundTransparency = 1, Size = UDim2.new(1, -52, 1, 0), ZIndex = 3, Parent = row })
 		-- full row height so toggle sits centered (not stuck to top)
 		local swHolder = new("Frame", { BackgroundTransparency = 1, Size = UDim2.fromOffset(48, rowH), Position = UDim2.new(1, -48, 0, 0), ZIndex = 5, Parent = row })
@@ -10524,7 +10924,7 @@ function F.DesyncPin(root)
 			LI.desyncSaved = (LI.groundCF and LI.groundCF.Position) or root.Position
 		end
 		if not LI.desyncAnchor then
-			local pinDist = math.clamp(tonumber(ST.InvisPinDistance) or 120000, 100000, 500000000)
+			local pinDist = math.clamp(tonumber(ST.InvisPinDistance) or 120000, 100000, 4000000)
 			LI.desyncAnchor = LI.desyncSaved + Vector3.new(pinDist, 0, 0)
 			LI.desyncAngle = 0
 			LI.desyncLastJump = now
@@ -11033,7 +11433,9 @@ pages.Combat, "ATTACK", {
 			refreshHB()
 		end },
 		{ name = "No Recoil", initial = false, getState = function() return ST.NoRecoilEnabled end, onToggle = function(v) ST.NoRecoilEnabled = v; pcall(function() if CLL_RefreshMetaHooks then CLL_RefreshMetaHooks() end end) end, buildDetail = nil },
-		{ name = "Firerate", initial = false, getState = function() return ST.FirerateEnabled end, onToggle = function(v) ST.FirerateEnabled = v and true or false end, buildDetail = nil },
+		{ name = "Firerate", initial = false, getState = function() return ST.FirerateEnabled end, onToggle = function(v) ST.FirerateEnabled = v and true or false end, buildDetail = function(d)
+	detailSlider(d, 1, "Cycle interval (sec)", 0.01, 0.3, ST.FirerateInterval or 0.05, 0.01, function(v) ST.FirerateInterval = v end)
+end },
 		{ name = "Auto Heal (quick)", initial = false, getState = function() return ST.AutoHealQuickEnabled end, onToggle = function(v) ST.AutoHealQuickEnabled = v and true or false end, buildDetail = function(d)
 	detailSlider(d, 1, "Heal at HP %", 5, 95, ST.AutoHealQuickPct, 5, function(v) ST.AutoHealQuickPct = v end)
 	detailSlider(d, 2, "Heal time (sec)", 0.1, 1, ST.AutoHealQuickDuration, 0.05, function(v) ST.AutoHealQuickDuration = v end)
@@ -11063,14 +11465,12 @@ end },
 			mLay.Padding = UDim.new(0, 6)
 			mLay.SortOrder = Enum.SortOrder.LayoutOrder
 			mLay.Parent = methodRow
-				detailSlider(d, 2, "Teleport depth", 0, 25000, ST.LocalInvisDesyncDown or 0, 100, function(v) ST.LocalInvisDesyncDown = v end)
-			detailSlider(d, 3, "Teleport side", -500, 500, ST.LocalInvisDesyncOffset or 12, 5, function(v) ST.LocalInvisDesyncOffset = v end)
 			detailSlider(d, 4, "Walk speed", 8, 200, ST.LocalInvisWalkSpeed or 16, 1, function(v) ST.LocalInvisWalkSpeed = v end)
 			detailSlider(d, 5, "Sprint speed", 16, 300, ST.LocalInvisSprintSpeed or 25, 1, function(v) ST.LocalInvisSprintSpeed = v end)
 	detailToggle(d, 6, "Orbit void pin", ST.InvisOrbitEnabled ~= false, function(v) ST.InvisOrbitEnabled = v and true or false end)
 	detailSlider(d, 7, "Orbit radius", 2, 30, ST.InvisOrbitRadius or 8, 1, function(v) ST.InvisOrbitRadius = v end)
 	detailSlider(d, 8, "Orbit speed", 5, 200, ST.InvisOrbitSpeed or 20, 1, function(v) ST.InvisOrbitSpeed = v end)
-	detailSlider(d, 9, "Pin distance", 100000, 500000000, ST.InvisPinDistance or 120000, 100000, function(v)
+	detailSlider(d, 9, "Pin distance", 100000, 4000000, math.min(tonumber(ST.InvisPinDistance) or 120000, 4000000), 100000, function(v)
 		ST.InvisPinDistance = v
 		-- force the void anchor to recompute on the next pin tick
 		LI.desyncAnchor = nil
@@ -11081,7 +11481,7 @@ end },
 end
 
 function buildSpectate()
-	local panel = new("Frame", { Size = UDim2.new(1, -24, 1, -48), Position = UDim2.fromOffset(12, 12), BackgroundColor3 = Theme.Panel, Parent = pages.Spectate }, { corner(12), stroke() })
+	local panel = new("Frame", { Size = UDim2.new(1, -24, 1, -24), Position = UDim2.fromOffset(12, 12), BackgroundColor3 = Theme.Panel, Parent = pages.Spectate }, { corner(12), stroke() })
 	panel:SetAttribute("CLL_ThemeRole", "panel")
 	label({ Text = "SPECTATE / TELEPORT", Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(260, 20), Position = UDim2.fromOffset(14, 12), Parent = panel })
 	local stopBtn = new("TextButton", {
@@ -11118,15 +11518,15 @@ function buildSpectate()
 end
 
 function buildTarget()
-	local left = new("Frame", { Size = UDim2.new(0, 300, 1, -48), Position = UDim2.fromOffset(12, 12), BackgroundColor3 = Theme.Panel, ClipsDescendants = true, Parent = pages.Target }, { corner(14), stroke() })
+	local left = new("Frame", { Size = UDim2.new(0, 300, 1, -24), Position = UDim2.fromOffset(12, 12), BackgroundColor3 = Theme.Panel, ClipsDescendants = true, Parent = pages.Target }, { corner(14), stroke() })
 	left:SetAttribute("CLL_ThemeRole", "panel")
-	local right = new("Frame", { Size = UDim2.new(1, -328, 1, -48), Position = UDim2.fromOffset(320, 12), BackgroundColor3 = Theme.Panel, Parent = pages.Target }, { corner(14), stroke() })
+	local right = new("Frame", { Size = UDim2.new(1, -328, 1, -24), Position = UDim2.fromOffset(320, 12), BackgroundColor3 = Theme.Panel, Parent = pages.Target }, { corner(14), stroke() })
 	right:SetAttribute("CLL_ThemeRole", "panel")
 	label({ Text = "COMBAT TARGET", Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(200, 18), Position = UDim2.fromOffset(14, 12), Parent = left })
 	local scroll = new("ScrollingFrame", { Size = UDim2.new(1, 0, 1, -38), Position = UDim2.fromOffset(0, 34), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageColor3 = Theme.Stroke, CanvasSize = UDim2.fromOffset(0, 0), AutomaticCanvasSize = Enum.AutomaticSize.Y, Parent = left })
 	local y = 18
 	toggle(scroll, y, L("t_suk"), function(v) ST.isMultiSuk = v; if not v then clearSukReloadState() end end, false, function() return ST.isMultiSuk end, L("d_suk")); y += 54
-	toggle(scroll, y, "FSAK Target Lock", function(v) ST.SUK_LockEnabled = v and true or false; if not v then table.clear(SUKLocked) end end, false, function() return ST.SUK_LockEnabled end, "Remember targets that leave during a kill cycle and hit them on rejoin."); y += 54
+	toggle(scroll, y, "FSAK Target Lock", function(v) ST.SUK_LockEnabled = v and true or false; if not v then table.clear(F.SUKLocked) end end, false, function() return ST.SUK_LockEnabled end, "Remember targets that leave during a kill cycle and hit them on rejoin."); y += 54
 	toggle(scroll, y, L("t_suk_muzzle"), function(v) ST.SUK_MuzzleVelocity = v and true or false end, false, function() return ST.SUK_MuzzleVelocity end, L("d_suk_muzzle")); y += 54
 	toggle(scroll, y, L("t_suk_tp"), function(v) ST.SUK_TPToTarget = v end, false, function() return ST.SUK_TPToTarget end, L("d_suk_tp")); y += 54
 	local sukWarn = label({
@@ -11229,11 +11629,23 @@ function buildTarget()
 		end
 		refreshList()
 	end)
-	search:GetPropertyChangedSignal("Text"):Connect(refreshList); Players.PlayerAdded:Connect(function() task.defer(refreshList) end); Players.PlayerRemoving:Connect(function(p) SelectedTargets[p] = nil; task.defer(refreshList) end); refreshList()
+	search:GetPropertyChangedSignal("Text"):Connect(refreshList); Players.PlayerAdded:Connect(function() task.defer(refreshList) end); Players.PlayerRemoving:Connect(function(p)
+	if ST.SUK_LockEnabled and SelectedTargets[p] then F.SUKLocked[p.UserId] = true end
+	SelectedTargets[p] = nil
+	task.defer(refreshList)
+end)
+Players.PlayerAdded:Connect(function(p)
+	if ST.SUK_LockEnabled and F.SUKLocked[p.UserId] then
+		SelectedTargets[p] = true
+		F.SUKLocked[p.UserId] = nil
+		task.defer(refreshList)
+	end
+end)
+refreshList()
 end
 
 function buildKeybinds()
-	local panel = new("Frame", { Size = UDim2.new(1, -24, 1, -48), Position = UDim2.fromOffset(12, 12), BackgroundColor3 = Theme.Panel, Parent = pages.Keybinds }, { corner(12), stroke() })
+	local panel = new("Frame", { Size = UDim2.new(1, -24, 1, -24), Position = UDim2.fromOffset(12, 12), BackgroundColor3 = Theme.Panel, Parent = pages.Keybinds }, { corner(12), stroke() })
 	panel:SetAttribute("CLL_ThemeRole", "panel")
 	label({ Text = "KEYBINDS", Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(200, 20), Position = UDim2.fromOffset(14, 12), Parent = panel })
 	local list = new("ScrollingFrame", { Size = UDim2.new(1, -16, 1, -44), Position = UDim2.fromOffset(8, 36), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 2, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, Parent = panel }, { new("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }), new("UIPadding", { PaddingTop = UDim.new(0, 4), PaddingBottom = UDim.new(0, 8), PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6) }) })
@@ -11273,7 +11685,7 @@ function refreshAllBindLabels()
 end
 
 function buildVR()
-	local scroll = new("ScrollingFrame", { Size = UDim2.new(1, -24, 1, -48), Position = UDim2.fromOffset(12, 12), BackgroundColor3 = Theme.Panel, BorderSizePixel = 0, ScrollBarThickness = 3, CanvasSize = UDim2.new(0, 0, 0, 1100), Parent = pages.VR }, { corner(12), stroke() })
+	local scroll = new("ScrollingFrame", { Size = UDim2.new(1, -24, 1, -24), Position = UDim2.fromOffset(12, 12), BackgroundColor3 = Theme.Panel, BorderSizePixel = 0, ScrollBarThickness = 3, CanvasSize = UDim2.new(0, 0, 0, 1100), Parent = pages.VR }, { corner(12), stroke() })
 	scroll:SetAttribute("CLL_ThemeRole", "panel")
 	
 	label({ Text = "VR CONTROL (PC ONLY)", Font = Enum.Font.GothamMedium, TextSize = 14, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(300, 24), Position = UDim2.fromOffset(PAD, 20), Parent = scroll })
@@ -11513,7 +11925,7 @@ function buildProfile()
 	end
 
 	local tBuild, vBuild = row("profile_build", 1)
-	vBuild.Text = "v15.99"
+	vBuild.Text = "v16.32"
 	local tSess, vSess = row("profile_session", 2)
 	local tStat, vStat = row("profile_status", 3)
 	vStat.Text = L("profile_active")
@@ -11684,9 +12096,9 @@ end
 
 local rebuildMenuGrid -- forward (defined later)
 function buildSettings()
-    local left = new("Frame", { Size = UDim2.new(0.45, -10, 1, -48), Position = UDim2.fromOffset(12, 12), BackgroundColor3 = Theme.Panel, Parent = pages.Settings }, { corner(14), stroke() })
+    local left = new("Frame", { Size = UDim2.new(0.45, -10, 1, -24), Position = UDim2.fromOffset(12, 12), BackgroundColor3 = Theme.Panel, Parent = pages.Settings }, { corner(14), stroke() })
 	left:SetAttribute("CLL_ThemeRole", "panel")
-	local right = new("Frame", { Size = UDim2.new(0.55, -14, 1, -48), Position = UDim2.new(0.45, 10, 0, 12), BackgroundColor3 = Theme.Panel, Parent = pages.Settings }, { corner(14), stroke() })
+	local right = new("Frame", { Size = UDim2.new(0.55, -14, 1, -24), Position = UDim2.new(0.45, 10, 0, 12), BackgroundColor3 = Theme.Panel, Parent = pages.Settings }, { corner(14), stroke() })
 	right:SetAttribute("CLL_ThemeRole", "panel")
 
     label({ Text = "INTERFACE", Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = Theme.Dim, Size = UDim2.fromOffset(200, 18), Position = UDim2.fromOffset(14, 12), Parent = left })
@@ -13260,7 +13672,6 @@ function applyConfig(data)
 		-- menu must stay closable (isBinding was the stuck-open cause, not grid)
 		pcall(function()
 			if window then
-				window.GroupTransparency = 0
 				window.Visible = true
 			end
 			if animFactor then animFactor.Value = 1 end
@@ -14399,11 +14810,17 @@ function wmSep(parent)
 	})
 end
 wmSep(F.wmParent(watermarkMain))
-if CLL_IconAssets.fps then new("ImageLabel", { Image = CLL_IconAssets.fps, Size = UDim2.fromOffset(16, 16), BackgroundTransparency = 1, ImageColor3 = Theme.Dim, Parent = F.wmParent(watermarkMain) }) end
+local wmFpsIcon
+if CLL_IconAssets.fps then wmFpsIcon = new("ImageLabel", { Name = "CLL_WM_FpsIcon", Image = CLL_IconAssets.fps, Size = UDim2.fromOffset(16, 16), BackgroundTransparency = 1, ImageColor3 = ICON_IDLE, Parent = F.wmParent(watermarkMain) }) end
 local fpsLbl = label({ Text = "-- FPS", Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Theme.Text, AutomaticSize = Enum.AutomaticSize.X, Size = UDim2.fromOffset(0, 30), Parent = F.wmParent(watermarkMain) })
 wmSep(F.wmParent(watermarkMain))
-if CLL_IconAssets.ping then new("ImageLabel", { Image = CLL_IconAssets.ping, Size = UDim2.fromOffset(16, 16), BackgroundTransparency = 1, ImageColor3 = Theme.Dim, Parent = F.wmParent(watermarkMain) }) end
+local wmPingIcon
+if CLL_IconAssets.ping then wmPingIcon = new("ImageLabel", { Name = "CLL_WM_PingIcon", Image = CLL_IconAssets.ping, Size = UDim2.fromOffset(16, 16), BackgroundTransparency = 1, ImageColor3 = ICON_IDLE, Parent = F.wmParent(watermarkMain) }) end
 local pingLbl = label({ Text = "-- ms", Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Theme.Dim, AutomaticSize = Enum.AutomaticSize.X, Size = UDim2.fromOffset(0, 30), Parent = F.wmParent(watermarkMain) })
+subscribeTheme(function()
+	if wmFpsIcon then wmFpsIcon.ImageColor3 = ICON_IDLE end
+	if wmPingIcon then wmPingIcon.ImageColor3 = ICON_IDLE end
+end)
 
 watermarkWorld = createWatermark("World", UDim2.fromOffset(14, 128), 100)
 pcall(function() watermarkWorld.Visible = ST.WatermarkWorldVisible == true end)
@@ -14563,11 +14980,11 @@ do
 		Text = "", PlaceholderText = "Search", PlaceholderColor3 = Theme.Dim,
 		Font = Enum.Font.Gotham, TextSize = 12, TextColor3 = Theme.Text,
 		Size = UDim2.fromOffset(210, 28), AnchorPoint = Vector2.new(0, 0.5),
-		Position = UDim2.new(0, 345, 0.5, 0), BackgroundColor3 = Theme.Row,
+		Position = UDim2.new(0, 345, 0.5, 8), BackgroundColor3 = Theme.Row,
 		BorderSizePixel = 0, ClearTextOnFocus = false, ZIndex = 10, Parent = header,
 	}, { corner(7), stroke() })
 	local resultsFrame = new("Frame", {
-		Size = UDim2.fromOffset(270, 232), AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0, 450, 0, 58),
+		Size = UDim2.fromOffset(270, 232), AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0, 450, 0, 52),
 		BackgroundColor3 = Theme.Panel, BorderSizePixel = 0, Visible = false, ZIndex = 50, Parent = window,
 	}, { corner(10), stroke() })
 	local function clearResults()
@@ -14808,43 +15225,12 @@ function setOpen(state)
 		table.clear(tweens)
 	end
 	if not window then return end
-	local A = AnimPresets[AnimName] or AnimPresets.Smooth
-	local scaleStart = (type(A.scale) == "number" and A.scale) or 0.93
-	local oi = TweenInfo.new(math.min(0.22, (A.open[3] or 0.5) * 0.45), A.open[1], A.open[2])
-	local ci = TweenInfo.new((A.close[3] or 0.32) * 0.9, A.close[1], A.close[2])
+	-- rock-solid: no opacity layer at all — show/hide are instant, the window
+	-- never moves/rescales, and every stroke renders vector-crisp every frame
 	if state then
 		window.Visible = true
-		window.GroupTransparency = 1
-		animFactor.Value = scaleStart
-		play(animFactor, oi, { Value = 1 })
-		play(window, TweenInfo.new(0.22, ES.Sine, ED.Out), { GroupTransparency = 0 })
-		task.delay(0.35, function()
-			if _G.CLL_MenuIsOpen and window then
-				window.GroupTransparency = 0
-				animFactor.Value = 1
-			end
-		end)
 	else
-		play(animFactor, ci, { Value = scaleStart })
-		local fade = play(window, TweenInfo.new(0.2, ES.Sine, ED.In), { GroupTransparency = 1 })
-		if fade then
-			pcall(function()
-				fade.Completed:Connect(function(st)
-					if st == Enum.PlaybackState.Completed and not _G.CLL_MenuIsOpen and window then
-						window.Visible = false
-					end
-				end)
-			end)
-		else
-			window.GroupTransparency = 1
-			window.Visible = false
-		end
-		task.delay(0.32, function()
-			if not _G.CLL_MenuIsOpen and window then
-				window.Visible = false
-				window.GroupTransparency = 1
-			end
-		end)
+		window.Visible = false
 	end
 end
 
@@ -15610,7 +15996,8 @@ if not _okMain then
 else
 	task.defer(function()
 		task.wait(0.6)
-		if ST.isUnloaded then return end
+		local _st = rawget(_G, "CLL_ST")
+		if _st and _st.isUnloaded then return end
 		pcall(F.SyncAllToggles)
 		pcall(updateFOVCircle)
 		pcall(function() if CLL_RefreshMetaHooks then CLL_RefreshMetaHooks() end end)
